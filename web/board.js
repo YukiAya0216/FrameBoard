@@ -95,16 +95,114 @@ function display(i){
 // independent still, keyed by clip + frame, without touching the draft or pin.
 const still=$('pausedFrame')
 let stillTimer,stillKey='',resumeTimer
+// The media element owns sound and timing. Compatibility playback draws only
+// indexed local images, independent of the browser's video presentation layer.
+const motion=$('motion'),crop=$('crop'),compat=$('compat')
+const sheets=new Map()
+let sheetStart=0,shown=-1,primeTimer
+const playerKey='frameboard.playback'
+const requestedPlayer=new URL(location.href).searchParams.get('player')
+let frameMode=(requestedPlayer||localStorage.getItem(playerKey))==='frames'
+function fitMotion(){
+ if(!clip||motion.hidden)return
+ const [x,y,w,h]=rect()
+ Object.assign(crop.style,{left:x+'px',top:y+'px',width:w+'px',height:h+'px'})
+}
+new ResizeObserver(fitMotion).observe(v)
+function dropSheet(start){
+ const img=sheets.get(start)
+ if(!img)return
+ img.onload=img.onerror=null
+ if(img.parentNode!==crop)img.removeAttribute('src')
+ sheets.delete(start)
+}
+function resetMotion(){
+ clearTimeout(primeTimer)
+ for(const start of sheets.keys())dropSheet(start)
+ motion.hidden=true
+ crop.replaceChildren()
+ shown=-1
+ sheetStart=frame
+}
+function getSheet(start){
+ if(start>=clip.count)return
+ if(sheets.has(start))return sheets.get(start)
+ const img=new Image()
+ img.alt=''
+ img.draggable=false
+ sheets.set(start,img)
+ img.onload=()=>{if(!v.paused)paintMotion()}
+ img.onerror=()=>{
+  if(sheets.get(start)!==img)return
+  dropSheet(start)
+  if(!v.paused&&frameMode){
+   freeze()
+   say('兼容画面加载失败，已暂停。请检查本机服务后重试，或关闭兼容播放。',5000)
+  }
+ }
+ img.src='/motion/'+clip.id+'/'+start
+ return img
+}
+function paintMotion(){
+ if(!frameMode||!idx||loading||v.paused||v.seeking)return
+ const i=atUs(Math.round(v.currentTime*1e6))
+ if(i<sheetStart)sheetStart=i
+ const start=sheetStart+Math.floor((i-sheetStart)/12)*12
+ for(const k of sheets.keys())if(k!==start&&k!==start+12)dropSheet(k)
+ const img=getSheet(start)
+ if(!img.complete||!img.naturalWidth)return
+ getSheet(start+12)
+ if(shown===i&&img.parentNode===crop)return
+ const offset=i-start
+ img.style.left=-(offset%4)*100+'%'
+ img.style.top=-Math.floor(offset/4)*100+'%'
+ if(img.parentNode!==crop)crop.replaceChildren(img)
+ if(motion.hidden){motion.hidden=false;fitMotion()}
+ if(!still.hidden||stillKey)clearStill()
+ shown=i
+ if(i!==frame)display(i)
+}
+function primeMotion(){
+ clearTimeout(primeTimer)
+ if(!frameMode||!idx||document.hidden)return
+ primeTimer=setTimeout(()=>{
+  if(!frameMode||!v.paused||document.hidden||loading)return
+  for(const k of sheets.keys())if(k!==frame)dropSheet(k)
+  sheetStart=frame
+  getSheet(frame)
+ },220)
+}
+function setFrameMode(enabled){
+ frameMode=enabled
+ localStorage.setItem(playerKey,enabled?'frames':'native')
+ compat.setAttribute('aria-pressed',String(enabled))
+ compat.title=enabled?'正在用本机解码画面，点击恢复原生播放':'播放黑屏时可切换为本机逐帧解码'
+ if(!enabled){resetMotion();if(!v.paused)clearStill();return}
+ sheetStart=frame
+ if(v.paused)primeMotion()
+ else paintMotion()
+}
+compat.onclick=()=>{
+ if(!idx)return
+ setFrameMode(!frameMode)
+ say(frameMode?'兼容播放已开启 · 暂停仍显示原始分辨率':'已切换为原生播放')
+}
+setFrameMode(frameMode)
+function resumeDisplay(){
+ if(document.hidden)return
+ restoreFrame()
+ if(frameMode)primeMotion()
+}
 function clearStill(){
  clearTimeout(stillTimer)
  stillKey=''
  still.hidden=true
  still.removeAttribute('src')
 }
-function holdFrame(delay=140){
+function holdFrame(delay=frameMode ? 45 : 140){
  if(!idx||!v.paused)return
  const key='/frame/'+clip.id+'/'+frame
- if(stillKey===key)return
+ if(stillKey===key&&still.hasAttribute('src'))return
  clearStill()
  stillKey=key
  stillTimer=setTimeout(()=>{
@@ -114,7 +212,10 @@ function holdFrame(delay=140){
 }
 still.onload=()=>{
  if(v.paused&&still.getAttribute('src')===stillKey&&stillKey==='/frame/'+clip.id+'/'+frame)
-  still.hidden=false
+  {
+   still.hidden=false;motion.hidden=true;shown=-1
+   primeMotion()
+  }
 }
 still.onerror=()=>{
  if(still.getAttribute('src')===stillKey)clearStill()
@@ -143,10 +244,10 @@ function leaveBoard(){
  freeze()
  holdFrame(0)
 }
-document.addEventListener('visibilitychange',()=>document.hidden?leaveBoard():restoreFrame())
+document.addEventListener('visibilitychange',()=>document.hidden?leaveBoard():resumeDisplay())
 window.addEventListener('pagehide',leaveBoard)
-window.addEventListener('pageshow',restoreFrame)
-window.addEventListener('focus',restoreFrame)
+window.addEventListener('pageshow',resumeDisplay)
+window.addEventListener('focus',resumeDisplay)
 function seek(i){
  if(!idx)return
  firstPlay=false
@@ -159,7 +260,7 @@ function seek(i){
 function freeze(){
  if(!v.paused){
   v.pause()
-  seek(atUs(Math.round(v.currentTime*1e6)))
+  seek(frameMode&&!motion.hidden&&shown>=0 ? shown : atUs(Math.round(v.currentTime*1e6)))
  }
 }
 function toggle(){
@@ -168,6 +269,11 @@ function toggle(){
  if(pick){pick=false;drawAnchor()}
  if(firstPlay||frame===clip.count-1)seek(0)
  firstPlay=false
+ if(frameMode){
+  clearTimeout(primeTimer)
+  sheetStart=frame
+  getSheet(frame)
+ }
  v.playbackRate=speed
  v.play().catch(()=>say('无法播放，请检查源视频'))
 }
@@ -176,17 +282,19 @@ function playUI(){
  $('screen').classList.toggle('playing',!v.paused)
 }
 v.onplay=playUI
-v.onplaying=()=>{if(!v.paused)clearStill()}
+v.onplaying=()=>{if(!v.paused){if(frameMode)paintMotion();else clearStill()}}
 v.onpause=()=>{playUI();if(!loading)holdFrame()}
 v.onended=()=>{display(clip.count-1);holdFrame();playUI()}
 function track(){
- if(idx&&!v.paused&&!v.seeking){
+ if(frameMode)paintMotion()
+ else if(idx&&!v.paused&&!v.seeking){
   const i=atUs(Math.round(v.currentTime*1e6))
   if(i!==frame)display(i)
  }
  requestAnimationFrame(track)
 }
 track()
+v.addEventListener('timeupdate',paintMotion)
 $('play').onclick=toggle
 $('prev').onclick=()=>seek(frame-1)
 $('next').onclick=()=>seek(frame+1)
@@ -247,7 +355,7 @@ async function switchClip(id){
   const meta=await api('/index/'+id)
   $('screen').classList.remove('blank')
   for(const id of ['body','send','dictate','locate'])$(id).disabled=false
-  clearStill();clearTimeout(resumeTimer)
+  clearStill();clearTimeout(resumeTimer);resetMotion()
   clip=next;idx=meta;shot=-1;frame=i;activeNote=null;openOnly=false
   reset()
   $('project').textContent=clip.project;$('version').textContent=clip.version;$('title').textContent=clip.title
@@ -256,6 +364,7 @@ async function switchClip(id){
   $('meta').textContent=clip.width+' × '+clip.height+'   ·   '+clip.fps+' fps'
   makeTimeline();display(i);makeCards(true);render()
   url.searchParams.delete('frame')
+  url.searchParams.delete('player')
   url.hash=clip.id
   history.replaceState(null,'',url)
   localStorage.setItem('lastClip',clip.id)

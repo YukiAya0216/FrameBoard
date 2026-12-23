@@ -165,17 +165,38 @@ def capture(c,i):
     os.replace(tmp,dest)
     return dest
 
-def decode_frame(c,i):
+def indexed_frames(c,i,count,limit=None):
     if not 0<=i<c['count']:raise ValueError('帧号超出范围')
     path=playable(c)
-    us=index(c)['times'][i]
+    times=index(c)['times']
+    stop=min(i+count,len(times))
     with av.open(str(path)) as m:
-        s=m.streams.video[0]
-        s.codec_context.thread_count=2
-        m.seek(round(us/1e6/s.time_base),stream=s,backward=True)
-        for f in m.decode(s):
-            if round(f.time*1e6)==us:
-                im=f.to_image()
-                if f.rotation:im=im.rotate(f.rotation,expand=True)
-                return im
-    raise ValueError('无法核对这一帧，未提交，请重试')
+        stream=m.streams.video[0]
+        stream.codec_context.thread_count=2
+        m.seek(round(times[i]/1e6/stream.time_base),stream=stream,backward=True)
+        for f in m.decode(stream):
+            us=round(f.time*1e6)
+            if us<times[i]:continue
+            if us!=times[i]:break
+            rotation=f.rotation
+            if limit and max(f.width,f.height)>limit:
+                scale=limit/max(f.width,f.height)
+                f=f.reformat(max(1,round(f.width*scale)),max(1,round(f.height*scale)),format='rgb24')
+            im=f.to_image()
+            if rotation:im=im.rotate(rotation,expand=True)
+            yield im
+            i+=1
+            if i==stop:return
+    raise ValueError('无法核对这一帧，请重试')
+
+def decode_frame(c,i):
+    return list(indexed_frames(c,i,1))[0]
+
+def motion_sheet(c,i):
+    # Short, independent 4 x 3 previews. Only full-resolution frames are used for notes.
+    for j,im in enumerate(indexed_frames(c,i,12,960)):
+        if j==0:
+            w,h=im.size
+            sheet=Image.new('RGB',(w*4,h*3))
+        sheet.paste(im,(j%4*w,j//4*h))
+    return sheet

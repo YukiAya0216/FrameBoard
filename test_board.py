@@ -64,6 +64,17 @@ def test():
                         with Image.open(io.BytesIO(data)) as still:
                             assert still.format=='PNG'
                             assert still.tobytes()==frame.to_image().tobytes()
+            # Confirm the 4x3 compatibility previews use the correct presentation frames.
+            from PIL import ImageChops, ImageStat
+            for start in [7, 46]:
+                with Image.open(io.BytesIO(request(f'/motion/{cid}/{start}'))) as sheet:
+                    assert sheet.format=='JPEG' and sheet.size==(1280,540)
+                    for offset in range(min(12,48-start)):
+                        x,y=offset%4*320,offset//4*180
+                        tile=sheet.crop((x,y,x+320,y+180))
+                        expected=media.decode_frame(clip,start+offset)
+                        diff=ImageChops.difference(tile,expected)
+                        assert max(ImageStat.Stat(diff).mean)<10
             assert not list(media.FRAMES.iterdir()) and api('/state')['notes']==[]
             try:
                 request(f'/frame/{cid}/48')
@@ -114,7 +125,7 @@ out.write_text(json.dumps(dict(summary='ok',title='preview',items=[dict(id=sys.a
                 if not alive(media.read(dispatch.TABLE)[cid]['pid']):
                     break
                 time.sleep(.1)
-    print('PASS: upload, range, paused frames, notes, export, worker, output validation, acceptance')
+    print('PASS: upload, range, paused frames, playback sheets, notes, export, worker, output validation, acceptance')
 
 
 if __name__=='__main__':

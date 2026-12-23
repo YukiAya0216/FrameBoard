@@ -1,7 +1,7 @@
 """帧记 · local review board and Codex handoff."""
 import dispatch, io, zipfile
 import argparse, datetime, http.server, re, socket, urllib.parse, traceback
-from media import (decode_frame, BASE, DB, LIB, DATA, FRAMES, CACHE, INBOX, add, getclip, index,
+from media import (motion_sheet, decode_frame, BASE, DB, LIB, DATA, FRAMES, CACHE, INBOX, add, getclip, index,
                    playable, capture, stamp, read, write, lock, Path, time, json, uuid, os)
 
 def now():return datetime.datetime.now().astimezone().isoformat(timespec='milliseconds')
@@ -191,6 +191,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path=='/events' and self.command=='GET':return self.events()
         if path=='/ping':return self.reply({'app':'frame-board-portable-1'})
         if path=='/state':return self.reply(state())
+        m=re.fullmatch(r'/motion/([a-f0-9]{20})/([0-9]{1,9})',path)
+        if m:
+            sheet=motion_sheet(getclip(m[1]),int(m[2]))
+            buf=io.BytesIO()
+            sheet.save(buf,'JPEG',quality=92)
+            return self.reply(buf.getvalue(),mime='image/jpeg')
         m=re.fullmatch(r'/frame/([a-f0-9]{20})/([0-9]{1,9})',path)
         if m:
             # Serve the indexed presentation frame without creating a note or a disk cache.
