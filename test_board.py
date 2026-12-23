@@ -133,6 +133,15 @@ def test():
                     assert ('frames/F000036.jpg' in z.namelist()) == frames
                     assert 'path' not in json.loads(z.read('notes.json'))['notes'][0]
                     assert '降低亮度' in z.read('notes.txt').decode('utf-8-sig')
+            bundle = api('/export/'+cid+'.frameboard.json')
+            assert bundle['format']=='frameboard/1' and len(bundle['notes'])==1
+            entry=bundle['notes'][0]
+            assert entry['frame']==36 and entry['us']==1500000 and entry['point']==[.2,.5]
+            assert entry['text']=='降低亮度' and set(bundle['frames'])=={'36'}
+            import base64
+            assert base64.b64decode(bundle['frames']['36'].split(',')[1])==request('/still/'+noteid)
+            assert str(base) not in json.dumps(bundle,ensure_ascii=False) and 'path' not in entry
+            assert api('/state')['notes']==[note] and not api('/state')['jobs']
             mock = base/'fixture.py'
             mock.write_text("""
 import sys, json, subprocess
@@ -174,6 +183,11 @@ out.write_text(json.dumps(dict(summary='ok',title='preview',items=[dict(id=sys.a
                         print((folder/name).read_bytes()[-2000:])
                 raise AssertionError(job)
             assert state['notes'][0]['status']=='done'
+            try:
+                request('/export/'+cid+'.frameboard.json')
+                raise AssertionError('Completed notes exported')
+            except urllib.error.HTTPError as exc:
+                assert exc.code==400
             assert job['newVersion']=='V2' and job['decision']=='pending'
             api('/decision',dict(id=jobid,clip=job['newClip'],decision='accepted'))
             assert api('/state')['jobs'][cid]['decision']=='accepted'
@@ -183,7 +197,7 @@ out.write_text(json.dumps(dict(summary='ok',title='preview',items=[dict(id=sys.a
                 if not alive(media.read(dispatch.TABLE)[cid]['pid']):
                     break
                 time.sleep(.1)
-    print('PASS: upload, range, paused frames, playback sheets, notes, export, failed preflight, retry, worker, output validation, acceptance')
+    print('PASS: upload, range, paused frames, playback sheets, notes, export, ChatGPT handoff, failed preflight, retry, worker, output validation, acceptance')
 
 
 if __name__=='__main__':

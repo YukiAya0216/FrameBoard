@@ -1,0 +1,323 @@
+'use strict'
+const $ = id => document.getElementById(id)
+const video = $('movie'), note = $('note')
+const tell = message => { $('status').textContent = message }
+const element = (tag,text) => {
+  const n = document.createElement(tag)
+  if (text !== undefined) n.textContent = text
+  return n
+}
+let db, project, source, anchor, presented, busy = false
+const checked = new Set()
+const chosen = () => project?.notes.filter(n => checked.has(n.id)) || []
+const stamp = t => {
+  const ms = Math.round(t * 1000)
+  return String(Math.floor(ms/60000)).padStart(2,'0') + ':' +
+    String(Math.floor(ms/1000)%60).padStart(2,'0') + '.' + String(ms%1000).padStart(3,'0')
+}
+
+// Only notes and stills are retained. A local video is played via a temporary blob URL.
+function store(action,key,value) {
+  return new Promise((resolve,reject) => {
+    const tx = db.transaction(['projects','names'], action === 'get' || action === 'list' ? 'readonly' : 'readwrite')
+    const records = tx.objectStore('projects'), names = tx.objectStore('names')
+    let request
+    if (action === 'put') {
+      records.put(value,key)
+      names.put({key,name:value.title,updated:Date.now()},key)
+    } else if (action === 'delete') {
+      names.delete(key)
+      records.delete(key)
+    } else request = action === 'list' ? names.getAll() : records.get(key)
+    tx.oncomplete = () => resolve(request?.result)
+    tx.onabort = () => reject(tx.error)
+  })
+}
+async function library() {
+  const rows = (await store('list')).sort((a,b) => b.updated-a.updated)
+  $('history').replaceChildren(new Option('选择记录',''),...rows.map(r => new Option(r.name,r.key)))
+  $('history').value = project?.key || ''
+  $('library').hidden = !rows.length
+  return rows
+}
+async function commit(next) {
+  project = next
+  render()
+  if (db) {
+    try { await store('put',next.key,next); await library() }
+    catch { tell('浏览器保存失败，批注仅在本次侧栏中可用。') }
+  } else tell('本机存储不可用，关闭侧栏前请保存图文。')
+}
+function clearDraft() {
+  note.value = ''
+  anchor = null
+  $('lock').textContent = '点击画面播放或暂停'
+}
+function canLeave() {
+  return !note.value.trim() || confirm('切换会丢弃尚未添加的批注，继续吗？')
+}
+function switchProject(next,file) {
+  video.pause()
+  video.removeAttribute('src')
+  video.load()
+  if (source) URL.revokeObjectURL(source)
+  source = file ? URL.createObjectURL(file) : null
+  presented = null
+  if (source) video.src = source
+  clearDraft()
+  checked.clear()
+  project = next
+  $('player').hidden = !file
+  $('preview').hidden = !!file || !next?.notes.length
+  if (!$('preview').hidden) show(next.notes[0])
+  $('history').value = next?.key || ''
+  $('fps').value = next?.fps || 24
+  $('backup').open = false
+  tell('')
+  render()
+}
+function show(n) {
+  if (source) {
+    video.pause()
+    video.currentTime = n.t
+  } else {
+    $('still').src = n.image
+    $('hint').textContent = stamp(n.t) + (project.desktop ? ' · 桌面版帧图' : ' · 重新选择原视频即可继续播放')
+  }
+}
+function updateSelection() {
+  const rows = chosen()
+  $('all').textContent = rows.length && rows.length === project.notes.length ? '取消全选' : '全选'
+  $('insert').textContent = rows.length ? '放入当前对话 · ' + rows.length + ' 条' : '放入当前对话'
+  $('insert').disabled = busy || !rows.length
+  $('backup').hidden = !rows.length
+  if ($('backup').open || !rows.length) manual()
+}
+function render() {
+  $('welcome').hidden = !!project
+  $('project').hidden = !project
+  $('list').replaceChildren()
+  if (project) {
+    $('title').textContent = project.title
+    $('count').textContent = '批注 · ' + project.notes.length
+    $('all').disabled = !project.notes.length
+    if (!project.notes.length) $('list').append(element('p','停在需要修改的画面，写下第一条批注。'))
+    project.notes.forEach(n => {
+      const row = element('article'), check = element('input'), jump = element('button')
+      check.type = 'checkbox'
+      check.checked = checked.has(n.id)
+      check.ariaLabel = '选择 ' + stamp(n.t)
+      check.onchange = () => { check.checked ? checked.add(n.id) : checked.delete(n.id); updateSelection() }
+      const thumb = element('img')
+      thumb.src = n.image
+      thumb.alt = stamp(n.t)
+      jump.append(thumb)
+      const body = element('button')
+      body.append(element('time',stamp(n.t)+(n.frame === undefined ? '' : ' · F'+n.frame)),element('span',n.text))
+      jump.onclick = body.onclick = () => show(n)
+      const del = element('button','×')
+      del.ariaLabel = '删除此条批注'
+      del.className = 'lite'
+      del.onclick = async () => {
+        if (!confirm('从侧栏记录删除这条批注？')) return
+        checked.delete(n.id)
+        await commit({...project,notes:project.notes.filter(x => x !== n)})
+        if (!source) {
+          $('preview').hidden = !project.notes.length
+          if (project.notes.length) show(project.notes[0])
+        }
+      }
+      row.append(check,jump,body,del)
+      $('list').append(row)
+    })
+  }
+  updateSelection()
+}
+function parseReview(raw) {
+  if (raw.format !== 'frameboard/1' || !Array.isArray(raw.notes) || !raw.notes.length ||
+      typeof raw.title !== 'string' || raw.title.length>1024) throw Error('请选择帧记导出的审片单。')
+  const notes = raw.notes.map(n => {
+    const image = raw.frames?.[n.frame]
+    if (!Number.isSafeInteger(n.frame) || n.frame < 0 || !Number.isSafeInteger(n.us) || n.us < 0 ||
+        typeof n.text !== 'string' || !n.text.trim() || n.text.length>6000 ||
+        typeof image !== 'string' || !/^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]+=*$/.test(image))
+      throw Error('审片单缺少有效的帧图或批注，请重新导出。')
+    const row = {id:crypto.randomUUID(),t:n.us/1e6,frame:n.frame,text:n.text,image}
+    if (Number.isSafeInteger(n.shot) && Number.isSafeInteger(n.shotFrame)) {
+      row.shot = n.shot
+      row.shotFrame = n.shotFrame
+      row.estimated = n.estimated === true
+    }
+    if (Array.isArray(n.point) && n.point.length===2 && n.point.every(v => Number.isFinite(v) && v>=0 && v<=1))
+      row.point = n.point
+    return row
+  })
+  return {key:crypto.randomUUID(),title:raw.title,desktop:true,notes}
+}
+async function openFile(file) {
+  if (!file || !canLeave()) return
+  try {
+    if (/\.json$/i.test(file.name)) {
+      if (file.size>128*1024*1024) throw Error('审片单超过 128 MB，请分批导出。')
+      const parsed = parseReview(JSON.parse(await file.text()))
+      switchProject(parsed)
+      await commit(parsed)
+      tell('已读取审片单，勾选要带入对话的批注。')
+      return
+    }
+    if (!file.type.startsWith('video/') && !/\.(mp4|webm|mov|m4v|mkv)$/i.test(file.name))
+      throw Error('请选择本机视频或帧记审片单。')
+    const sample = new Blob([file.slice(0,65536),file.slice(-65536)])
+    const signature = new Uint8Array(await crypto.subtle.digest('SHA-256',await sample.arrayBuffer()))
+    const key = JSON.stringify([file.name,file.size,file.lastModified,...signature])
+    const old = db && await store('get',key)
+    switchProject(old || {key,title:file.name,notes:[]},file)
+  } catch (e) { tell(e instanceof SyntaxError ? '审片单格式无效。' : e.message) }
+}
+$('pick').onclick = $('start').onclick = () => $('input').click()
+$('input').onchange = () => { openFile($('input').files[0]); $('input').value = '' }
+document.ondragover = e => e.preventDefault()
+document.ondrop = e => { e.preventDefault(); openFile(e.dataTransfer.files[0]) }
+$('history').onchange = async e => {
+  if (!e.target.value || !canLeave()) { e.target.value = project?.key || ''; return }
+  switchProject(await store('get',e.target.value))
+}
+$('remove').onclick = async () => {
+  if (!confirm('清除这部影片在侧栏的全部批注和帧图？原视频与桌面版不受影响。')) return
+  if (db) await store('delete',project.key)
+  switchProject(null)
+  if (db) await library()
+}
+$('all').onclick = () => {
+  const all = checked.size === project.notes.length
+  checked.clear()
+  if (!all) project.notes.forEach(n => checked.add(n.id))
+  render()
+}
+for (const rate of [23.976,24,25,29.97,30,48,50,59.94,60]) $('fps').add(new Option(rate+' fps',rate))
+$('fps').value = '24'
+video.onloadedmetadata = () => { $('seek').max = video.duration }
+video.ontimeupdate = () => {
+  $('seek').value = video.currentTime
+  $('clock').textContent = stamp(video.currentTime)
+}
+video.onplay = () => { $('play').textContent = 'Ⅱ' }
+video.onpause = () => { $('play').textContent = '▶' }
+video.onerror = () => { if (source) tell('浏览器无法解码此视频，请用桌面版打开并导出审片单。') }
+video.onseeking = () => { presented = null }
+function onFrame(_,meta) {
+  presented = meta.mediaTime
+  video.requestVideoFrameCallback(onFrame)
+}
+video.requestVideoFrameCallback(onFrame)
+video.onclick = $('play').onclick = () => video.paused ? video.play().catch(()=>tell('请确认视频可以播放。')) : video.pause()
+$('seek').oninput = () => { video.pause(); video.currentTime = Number($('seek').value) }
+function step(direction) {
+  if (!video.readyState) return
+  video.pause()
+  const rate = Number($('fps').value)
+  const t = (presented ?? video.currentTime) + (direction + .002)/rate
+  video.currentTime = Math.max(0,Math.min(t,video.duration-.001))
+}
+$('back').onclick = () => step(-1)
+$('next').onclick = () => step(1)
+function capture() {
+  video.pause()
+  if (video.seeking || video.readyState < 2 || !video.videoWidth) return null
+  const canvas = document.createElement('canvas')
+  const scale = Math.min(1,1920/Math.max(video.videoWidth,video.videoHeight))
+  canvas.width = Math.max(1,Math.round(video.videoWidth*scale))
+  canvas.height = Math.max(1,Math.round(video.videoHeight*scale))
+  canvas.getContext('2d').drawImage(video,0,0,canvas.width,canvas.height)
+  const t = presented ?? video.currentTime
+  $('lock').textContent = '已锁定 ' + stamp(t)
+  return {t,image:canvas.toDataURL('image/jpeg',.94)}
+}
+note.onfocus = () => { if (!note.value.trim()) anchor = capture() }
+note.oninput = () => {
+  if (!note.value) clearDraft()
+  else if (!anchor) anchor = capture()
+}
+note.onkeydown = e => {
+  if ((e.ctrlKey || e.metaKey) && e.key==='Enter' && !e.isComposing) $('save').click()
+}
+$('save').onclick = async () => {
+  if (!note.value.trim()) return tell('请先写下批注。')
+  if (!anchor) {
+    anchor = capture()
+    return tell(anchor ? '已锁定当前画面，请确认后再次添加。' : '画面还未就绪，请稍后再试。')
+  }
+  const n = {...anchor,id:crypto.randomUUID(),text:note.value.trim()}
+  checked.add(n.id)
+  clearDraft()
+  tell('')
+  await commit({...project,fps:Number($('fps').value),notes:[...project.notes,n].sort((a,b)=>a.t-b.t)})
+}
+
+function packet() {
+  const pictures = [], byImage = new Map()
+  const lines = ['请按时间码和图号逐条核对审片意见，给出具体修改方案。缺少原片、声音或上下文时请指出，未实际修改的内容不要标为完成。', '影片  ' + project.title]
+  for (const n of chosen()) {
+    if (!byImage.has(n.image)) {
+      const id = String(pictures.length+1).padStart(2,'0')
+      byImage.set(n.image,id)
+      pictures.push({name:'FrameBoard-'+id+'-'+stamp(n.t).replace(/[:.]/g,'-')+'.jpg',image:n.image})
+    }
+    let line = '图 '+byImage.get(n.image)+' · '+stamp(n.t)
+    if (n.frame !== undefined) line += ' · F'+n.frame+'（从 0 起）'
+    if (n.shot !== undefined) line += ' · 镜头 '+n.shot+' 内第 '+n.shotFrame+' 帧（从 0 起'+(n.estimated?'，切点为估计':'')+'）'
+    if (n.point) line += ' · 从左 '+(n.point[0]*100).toFixed(1)+'%，从上 '+(n.point[1]*100).toFixed(1)+'%'
+    lines.push(line+'\n'+n.text)
+  }
+  return {text:lines.join('\n\n'),pictures}
+}
+function manual() {
+  $('pictures').replaceChildren()
+  $('prompt').value = ''
+  if (!chosen().length) return
+  const {text,pictures} = packet()
+  $('prompt').value = text
+  for (const p of pictures) {
+    const a = element('a',p.name)
+    a.download = p.name
+    a.href = p.image
+    $('pictures').append(a)
+  }
+}
+$('backup').ontoggle = manual
+$('prompt').onclick = () => $('prompt').select()
+$('insert').onclick = async () => {
+  if (busy || !chosen().length) return
+  if (note.value.trim()) return tell('请先添加或清空尚未保存的批注。')
+  const selection = project
+  const {text,pictures} = packet()
+  if (pictures.reduce((sum,p)=>sum+p.image.length,0)>40*1024*1024)
+    return tell('所选画面较大，请分批放入对话。')
+  busy = true
+  updateSelection()
+  try {
+    const [tab] = await chrome.tabs.query({active:true,currentWindow:true})
+    if (!tab?.url || new URL(tab.url).origin !== 'https://chatgpt.com')
+      return tell('请在 chatgpt.com 的目标对话中再点一次工具栏帧记图标，授权当前标签页。')
+    if (project !== selection || packet().text !== text) return tell('选择已变化，请重新核对。')
+    const [response] = await chrome.scripting.executeScript({
+      target:{tabId:tab.id},func:fillComposer,args:[tab.url,text,pictures]
+    })
+    tell(response?.result || '请检查当前草稿，未成功时可手动添加图文。')
+  } catch { tell('无法写入对话，请在目标标签页重新点击扩展图标，或用下方手动添加。') }
+  finally { busy = false; updateSelection() }
+}
+const openDB = indexedDB.open('FrameBoard',1)
+openDB.onupgradeneeded = () => {
+  openDB.result.createObjectStore('projects')
+  openDB.result.createObjectStore('names')
+}
+openDB.onsuccess = async () => {
+  db = openDB.result
+  const rows = await library()
+  if (rows.length && !project) {
+    const last = await store('get',rows[0].key)
+    if (!project && last) switchProject(last)
+  }
+}
+openDB.onerror = () => tell('本机记录不可用，关闭侧栏前请保存图文。')

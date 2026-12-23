@@ -419,7 +419,7 @@ function renderDispatch(){
  drawDecision()
  $('export').disabled=!notes().length
  const job=currentJob(),busy=active(job),n=pendingNotes().length
- const btn=$('submitCodex'),info=$('jobInfo')
+ const btn=$('submitReview'),info=$('jobInfo')
  const more=notes().filter(n=>n.needsInput).length
  const scope=clip.version+' · '+n+' 条待提交'
  info.textContent=job?(reviewLabel(job)||((job.state==='attention'&&!more)?'上次处理记录':phases[job.state]))+' ›':scope
@@ -428,8 +428,8 @@ function renderDispatch(){
  info.className='plain small '+(busy?'working':job?.state||'')
  const blocked=dispatching||busy||!n
  btn.disabled=blocked
- btn.innerHTML=busy?'<i class="spinner"></i>'+job.notes.length+' 条处理中':dispatching?'正在提交…':ico('send')+'提交给 Codex'+(job&&n?' · '+n:'')
- btn.title=busy?'点击左边查看处理进度':scope+'。将本批批注、相关帧与必要素材交给 Codex 处理，使用当前账号额度，生成独立新版。'
+ btn.innerHTML=busy?'<i class="spinner"></i>'+job.notes.length+' 条处理中':dispatching?'正在提交…':ico('send')+'提交批注'+(job&&n?' · '+n:'')
+ btn.title=busy?'点击左边查看处理进度':scope+'。选择 Codex 自动修改或 ChatGPT 网页侧栏。'
  $('viewNew').hidden=!job?.newClip
  $('viewNew').textContent=job?.newVersion?'预览 '+job.newVersion:''
  $('jobOutput').hidden=!job
@@ -624,12 +624,38 @@ function subscribe(){
 }
 $('viewNew').onclick=()=>switchClip(currentJob()?.newClip)
 $('jobText').onclick=()=>$('jobInfo').click()
-$('submitCodex').onclick=async()=>{
+$('submitReview').onclick=async()=>{
  if(!clip||loading||dispatching||submitting||active(currentJob()))return
- if(box.value.trim()||edit||point){say('请先保存或取消输入框里的批注，再提交给 Codex');return}
+ if(box.value.trim()||edit||point){say('请先保存或取消输入框里的批注，再提交');return}
  const pending=pendingNotes()
  if(!pending.length)return
  const batch={clip:clip.id,previous:currentJob()?.id||null,revisions:Object.fromEntries(pending.map(n=>[n.id,n.updated]))}
+ const summary=esc(clip.project)+' · '+esc(clip.version)+' · '+pending.length+' 条待处理'
+ popup('提交批注','<p>'+summary+'</p>'+
+  '<button class="route" id="byCodex"><strong>Codex 自动修改</strong><small>立即提交给本机 Codex，使用已登录账号的额度，后台生成新版。</small></button>'+
+  '<button class="route" id="byChat"><strong>ChatGPT 网页侧栏</strong><small>导出本版待处理批注和对应帧图，在浏览器里勾选，手动发送。</small></button>')
+ $('byCodex').onclick=()=>{modal.close();submitCodexBatch(batch,pending)}
+ $('byChat').onclick=()=>{
+  $('heading').textContent='ChatGPT 网页侧栏'
+  $('inside').innerHTML='<p>'+summary+'</p><p>1. 保存审片单。文件含项目名、批注和画面，请妥善保管。不会上传原视频。</p><p>2. 在 Chrome 打开 chatgpt.com，点工具栏的帧记扩展，选择「打开文件」导入审片单。</p><p>3. 勾选批注，点击「放入当前对话」。核对图片和文字后再发送。此操作不会启动 Codex 或更改批注状态。</p><div class="bar"><button id="goBack">返回</button><span class="push"></span><button id="saveReview" class="gold">保存审片单</button></div>'
+  $('goBack').onclick=()=>{modal.close();$('submitReview').click()}
+  $('saveReview').onclick=async()=>{
+   const btn=$('saveReview')
+   btn.disabled=true
+   try{
+    const latest=await api('/state')
+    const rows=latest.notes.filter(n=>n.clip===batch.clip&&n.status==='open'&&!n.needsInput)
+    if(rows.length!==pending.length||rows.some(n=>batch.revisions[n.id]!==n.updated))throw Error('批注有变化，请重新打开提交窗口')
+    const a=document.createElement('a')
+    a.href='/export/'+batch.clip+'.frameboard.json'
+    a.download='FrameBoard.frameboard.json'
+    a.click()
+   }catch(e){modal.close();say(e.message)}
+   finally{btn.disabled=false}
+  }
+ }
+}
+async function submitCodexBatch(batch,pending){
  if(!localStorage.getItem('disclosure')){
   if(!confirm('将本批批注、对应画面及必要素材交给 Codex 处理，使用你在本机登录的账号和额度。新版保存在本机。是否继续？'))return
   localStorage.setItem('disclosure','1')
@@ -783,7 +809,7 @@ $('projects').onclick=async()=>{
 $('help').onclick=()=>{
  popup('快捷键与听写',[
  ['播放或暂停','空格'],['逐帧移动','←　→'],['首帧 / 末帧','Home　End'],['跳转一秒','⇧ ←　⇧ →'],['写批注并锁定当前帧','C'],['标记画面位置',data.nativeMac?'Option + 点击画面':'Alt + 点击画面'],['保存单条批注',data.nativeMac?'⌘ Return':'Ctrl + Enter'],['放大审片 / 退出','F　Esc'],['静音','M']
- ].map(([s,k])=>'<div class="bar">'+s+'<span class="push"></span><kbd>'+k+'</kbd></div>').join('')+'<p>点进批注框，'+(data.nativeMac?'使用 Mac 听写快捷键。':'按 Win + H 开始 Windows 语音输入。')+'</p><p>帧号从 F0000 开始。点批注时间码可回到原帧。写完后点「提交给 Codex」，当前版本所有待提交批注将交给 Codex 后台修改，使用已登录账号的额度。批注、相关帧图和必要工程内容会提供给 Codex。可点进度查看详情或停止。新版生成后打开新版，在顶部验收。没有明确改法的条目可补充说明后再提交。</p>')
+ ].map(([s,k])=>'<div class="bar">'+s+'<span class="push"></span><kbd>'+k+'</kbd></div>').join('')+'<p>点进批注框，'+(data.nativeMac?'使用 Mac 听写快捷键。':'按 Win + H 开始 Windows 语音输入。')+'</p><p>帧号从 F0000 开始。点批注时间码可回到原帧。写完后点「提交批注」。选择「ChatGPT 网页侧栏」可导出审片单，在 Chrome 侧栏勾选图文并手动发送。选择「Codex 自动修改」后，当前版本所有待提交批注将交给 Codex 后台修改，使用已登录账号的额度。批注、相关帧图和必要工程内容会提供给 Codex。可点进度查看详情或停止。新版生成后打开新版，在顶部验收。没有明确改法的条目可补充说明后再提交。</p>')
 }
 $('export').onclick=()=>{
  if(!clip||!notes().length)return

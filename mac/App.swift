@@ -129,7 +129,7 @@ final class Board: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationDe
         if let url=u, url.host==address.host, url.port==address.port, url.scheme=="http", url.path.hasPrefix("/export/") {
             decisionHandler(.cancel)
             let panel=NSSavePanel()
-            panel.nameFieldStringValue="FrameBoard-notes.zip"
+            panel.nameFieldStringValue=url.path.hasSuffix(".frameboard.json") ? "FrameBoard.frameboard.json" : "FrameBoard-notes.zip"
             panel.beginSheetModal(for:window){result in
                 guard result == .OK, let target=panel.url else{return}
                 URLSession.shared.dataTask(with:url){data,response,error in

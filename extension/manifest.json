@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "帧记 · ChatGPT 审片侧栏",
+  "version": "0.2.0",
+  "description": "看本机视频、逐帧标注，将勾选的画面和文字放入当前 ChatGPT 草稿。由你确认发送。",
+  "minimum_chrome_version": "116",
+  "permissions": ["sidePanel", "activeTab", "scripting"],
+  "background": {"service_worker": "worker.js"},
+  "action": {"default_title": "在侧栏打开帧记", "default_icon": "icon.png"},
+  "icons": {"128": "icon.png"},
+  "side_panel": {"default_path": "panel.html"},
+  "content_security_policy": {
+    "extension_pages": "default-src 'self'; script-src 'self'; object-src 'none'; connect-src 'none'; img-src 'self' data: blob:; media-src blob:; base-uri 'none'"
+  }
+}

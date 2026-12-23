@@ -80,6 +80,29 @@ def export(uid,include_frames):
         z.writestr('notes.json',json.dumps(report,ensure_ascii=False,indent=2).encode())
     return buf.getvalue()
 
+def chatgpt_review(uid):
+    """Collect only pending notes and their stored JPEGs, with no source paths."""
+    import base64
+    clip=getclip(uid)
+    with lock('notes'):
+        notes=[n for n in read(DB,[]) if n['clip']==uid and n['status']=='open' and not n.get('needsInput')]
+    if not notes:raise ValueError('当前版本没有待提交的批注')
+    frames={}
+    rows=[]
+    size=0
+    for n in sorted(notes,key=lambda n:n['frame']):
+        frame=n['frame']
+        if n['sha256']!=clip['sha256']:raise ValueError('批注和原片不匹配')
+        if frame not in frames:
+            path=FRAMES/(uid+f'-F{frame:06d}.jpg')
+            if not path.is_file() or path.is_symlink():raise ValueError('缺少对应帧图，请检查资料目录')
+            size+=path.stat().st_size
+            if size>90*1024**2:raise ValueError('画面超过 90 MB，请在侧栏直接打开原视频')
+            frames[frame]='data:image/jpeg;base64,'+base64.b64encode(path.read_bytes()).decode('ascii')
+        rows.append(dict(frame=frame,us=n['us'],text=n['text'],point=n['point'],shot=n['shot'],
+                         shotFrame=n['shotFrame'],estimated=n['basis']=='自动估计'))
+    return dict(format='frameboard/1',title=clip['project']+' · '+clip['version'],notes=rows,frames=frames)
+
 class Handler(http.server.BaseHTTPRequestHandler):
     protocol_version='HTTP/1.1'
     def log_message(self,*args):pass
@@ -191,6 +214,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path=='/events' and self.command=='GET':return self.events()
         if path=='/ping':return self.reply({'app':'frame-board-portable-1'})
         if path=='/state':return self.reply(state())
+        m=re.fullmatch(r'/export/([a-f0-9]{20})[.]frameboard[.]json',path)
+        if m:return self.reply(chatgpt_review(m[1]))
         m=re.fullmatch(r'/motion/([a-f0-9]{20})/([0-9]{1,9})',path)
         if m:
             sheet=motion_sheet(getclip(m[1]),int(m[2]))

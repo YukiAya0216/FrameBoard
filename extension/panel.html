@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>帧记 · ChatGPT 审片</title>
+<link href="panel.css" rel="stylesheet">
+<body>
+<header><img src="icon.png" width="26" height="26" alt=""><b>帧记</b><span>审片侧栏</span><button id="pick">打开文件</button></header>
+<input type="file" id="input" hidden accept="video/*,.frameboard.json,.json">
+<main>
+<section id="welcome">
+  <div class="film"><img src="icon.png" width="56" height="56" alt=""></div>
+  <h2>把这一帧带进对话</h2>
+  <p>拖入本机视频，或打开桌面版导出的<br>审片单（.frameboard.json）</p>
+  <button class="gold" id="start">选择视频或审片单</button>
+</section>
+<div id="project" hidden>
+  <div class="row"><strong id="title"></strong><button id="remove" class="lite">清除此片</button></div>
+  <section id="player" hidden>
+    <video id="movie" playsinline preload="auto"></video>
+    <input type="range" id="seek" aria-label="播放进度" min="0" max="0" step="0.001" value="0">
+    <div class="row tools">
+      <button id="play" aria-label="播放或暂停">▶</button><button id="back" aria-label="后退一帧">−1</button><button id="next" aria-label="前进一帧">+1</button>
+      <output id="clock">00:00.000</output><select id="fps" aria-label="逐帧步长" title="按视频帧率设置步长"></select>
+    </div>
+    <textarea id="note" maxlength="6000" rows="2" placeholder="点这里暂停并写批注…"></textarea>
+    <div class="row"><small id="lock">点击画面播放或暂停</small><button id="save">添加批注</button></div>
+  </section>
+  <section id="preview" hidden><img id="still" alt="批注画面"><small id="hint"></small></section>
+  <div class="row section"><strong id="count">批注</strong><button class="lite" id="all">全选</button></div>
+  <div id="list"></div>
+</div>
+<div class="row" id="library" hidden><label for="history">本机记录</label><select id="history"></select></div>
+<details><summary>使用说明与隐私</summary>
+<p>在 chatgpt.com 点浏览器工具栏里的帧记图标。视频在本机播放，按实际帧率选择步长。−1 和 +1 按时间步进，变帧率视频建议由桌面版精确取帧。</p>
+<p>批注和帧图保存在此浏览器内。重开后可查看记录，继续播放请重新选择原视频。清除此片会删除侧栏记录，原视频和桌面批注保留。</p>
+<p>点击「放入当前对话」时，所选帧图会上传到当前 ChatGPT 网页，文字填入草稿。请核对附件和对话后自己发送。不会传入整段视频、路径或其他聊天内容。</p>
+</details>
+</main>
+<footer><div id="status" role="status" aria-live="polite"></div>
+<button id="insert" disabled class="gold">放入当前对话</button>
+<small>仅带入勾选的画面和文字 · 由你点发送</small>
+<details id="backup" hidden><summary>手动添加图文</summary>
+<textarea readonly id="prompt" aria-label="可复制的审片文字" rows="4"></textarea><div id="pictures"></div></details>
+</footer>
+<script src="composer.js"></script><script src="panel.js"></script>
+</body></html>

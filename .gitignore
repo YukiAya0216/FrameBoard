@@ -28,3 +28,13 @@
 !/mac/reminders.py
 !/mac/deps.lock
 !/build_mac.py
+!/build_extension.py
+!/extension/
+!/extension/manifest.json
+!/extension/panel.html
+!/extension/panel.css
+!/extension/panel.js
+!/extension/worker.js
+!/extension/composer.js
+!/extension/icon.png
+!/extension/使用说明.md
