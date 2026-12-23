@@ -2,8 +2,13 @@
 function fillComposer(expectedURL, text, pictures) {
   if (document.hidden || location.origin !== 'https://chatgpt.com' || location.href !== expectedURL)
     return '对话已切换，请核对后再试。'
-  const editor = document.querySelector('#prompt-textarea')
-  if (!editor || !editor.getClientRects().length || !(editor.isContentEditable || editor instanceof HTMLTextAreaElement))
+  const fields = [...document.querySelectorAll(
+    '#prompt-textarea, form .ProseMirror[role="textbox"][contenteditable="true"]'
+  )].filter(el => el.getClientRects().length && (el.isContentEditable ||
+     (el instanceof HTMLTextAreaElement && !el.disabled && !el.readOnly)))
+  if (fields.length > 1) return '检测到多个编辑框，请关闭其他编辑窗口后再试。'
+  const editor = fields[0]
+  if (!editor)
     return '找不到可用的对话输入框，请打开普通 ChatGPT 对话，或手动添加图文。'
   const candidates = [...document.querySelectorAll('input[type="file"]')].filter(node =>
     !node.disabled && !node.hasAttribute('webkitdirectory') && !node.hasAttribute('capture') &&
