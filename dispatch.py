@@ -1,5 +1,5 @@
 """One-click local video review jobs. Only the worker registers outputs and edits note state."""
-import datetime, json, os, subprocess, sys, time, traceback, uuid, threading
+import datetime, json, os, re, subprocess, sys, time, traceback, uuid, threading
 from pathlib import Path
 from platform_support import CHILD, executable, alive, stop_tree
 from media import DATA, BASE, DB, FF, add, digest, getclip, lock, playable, read, write
@@ -112,15 +112,39 @@ def instruction(folder):
 使用 Python {sys.executable}、PyAV 或 ffmpeg 可执行文件 {FF}。输出完整、可播放的 H.264 MP4，保留原片画幅、帧率和音频（除非具体批注另有明确要求），保存为当前目录的 review.mp4。保留可复现的修改脚本或工程。检查改动实际生效、音画同步和未涉及片段。请用简短中文向用户汇报可公开的实际进展。在核对帧、剪辑或混音、导出与复核之间切换时，以单独的进度消息说明当前动作。不要展示推理、命令或绝对路径。在处理多条批注时，可在工作目录写入 progress.json，格式为 {{"reviewed":["已核对的批注ID"],"message":"简短进展"}}。只在实际核对后填写，最终验收由外层完成。
 如果是测试占位符（如 1、text）、含义不清、素材不够或权限不足，不要猜测，不得用空改动、单纯转码或复制原片冒充完成。该条返回 needs_input 并在 result 写明具体问题或需要补充什么。其余明确可执行的条目继续做。只有已经在完整新片中落实且验证过的条目才能标 done，逐条用中文说明改了什么及验证结果。没有可落实的条目时无需输出影片。每条原始 id 必须恰好返回一次。summary 为简明中文总结，title 为新版中文短标题（不含版本号）。"""
 
+CLI_INCOMPATIBLE='Codex CLI 不支持所需的任务参数，批注已保留。请更新 Codex CLI 并重启帧记后再提交'
+
+def search_args(help_text):
+    # Only inspect option declarations, never examples or references in descriptions.
+    options=set(re.findall(r'(?m)^[ \t]*(?:-\w,\s+)?(--[\w-]+)(?=\s|$)',help_text))
+    if '--web-search' in options:
+        return ['--web-search','disabled']
+    if {'--config','--strict-config'} <= options:
+        return ['--strict-config','--config','web_search="disabled"']
+    raise ValueError(CLI_INCOMPATIBLE)
+
+def cli_command(exe,folder,env,err):
+    common=[*exe,'-a','never','exec','--ephemeral','--ignore-user-config','--skip-git-repo-check',
+            '--sandbox','workspace-write','--no-subagents',
+            '--disable','plugins','--disable','apps','--disable','computer_use','--disable','browser_use',
+            '--json','--output-schema',str(folder/'格式.json'),'-o',str(folder/'结果.json')]
+    # Parse the common flags without sending a prompt or starting a second edit.
+    try:
+        probe=subprocess.run([*common,'--help'],stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,
+                             stderr=err,env=env,cwd=folder/'新版',timeout=20,**CHILD)
+    except (OSError,subprocess.TimeoutExpired) as exc:
+        raise ValueError('未能检查 Codex CLI，请确认能运行 codex exec --help。批注已保留') from exc
+    if probe.returncode:
+        raise ValueError(CLI_INCOMPATIBLE)
+    return [*common,*search_args(probe.stdout.decode('utf-8','replace')),'-']
+
 def run_cli(exe,folder,clip,uid):
     write(folder/'格式.json',SCHEMA)
-    cmd=[*exe,'-a','never','exec','--ephemeral','--ignore-user-config','--skip-git-repo-check',
-         '--sandbox','workspace-write','--web-search','disabled','--no-subagents',
-         '--disable','plugins','--disable','apps','--disable','computer_use','--disable','browser_use',
-         '--json','--output-schema',str(folder/'格式.json'),'-o',str(folder/'结果.json'),'-']
     env={k:v for k,v in os.environ.items() if not k.startswith('CODEX_') and k not in ('FRAME_DATA','OPENAI_API_KEY')}
     env['PATH']=os.path.dirname(exe[0])+os.pathsep+env.get('PATH','')
     with (folder/'运行.jsonl').open('wb') as out,(folder/'诊断.log').open('wb') as err:
+        cmd=cli_command(exe,folder,env,err)
+        if (folder/'停止').exists():raise ValueError('已停止')
         p=subprocess.Popen(cmd,cwd=folder/'新版',env=env,stdin=subprocess.PIPE,stdout=out,stderr=err,**CHILD)
         try:
             p.stdin.write(instruction(folder).encode())
@@ -176,6 +200,8 @@ def run_cli(exe,folder,clip,uid):
             stop_tree(p)
     if p.returncode:
         info=((folder/'诊断.log').read_bytes()[-4000:]+(folder/'运行.jsonl').read_bytes()[-2500:]).lower()
+        if any(reason in info for reason in (b'unexpected argument',b'unknown feature flag',b'unrecognized option')):
+            raise ValueError(CLI_INCOMPATIBLE)
         if b'401' in info or b'login' in info or b'authentication' in info:
             raise ValueError('Codex 登录已失效，请重新登录后提交')
         if b'usage_limit' in info or b'quota' in info:raise ValueError('Codex 额度暂时不足，请稍后重试')

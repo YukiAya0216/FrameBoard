@@ -29,6 +29,19 @@ jobs:
           Copy-Item test_board.py check/FrameBoard/
           & .\check\FrameBoard\runtime\python.exe -X utf8 -B check/FrameBoard/test_board.py
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Verify Windows Codex CLI compatibility without submitting a task
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP "cli-test"
+          foreach ($entry in @("legacy 0.179.0-alpha.5.1", "modern 0.180.0")) {
+            $mode, $version = $entry.Split(" ")
+            $prefix = Join-Path $root $mode
+            npm install --prefix $prefix --ignore-scripts --no-audit --no-fund "@openai/codex@$version"
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            $cli = Join-Path $prefix "node_modules/@openai/codex/bin/codex.js"
+            & .\check\FrameBoard\runtime\python.exe -X utf8 -B check/FrameBoard/test_board.py $mode node.exe $cli
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: FrameBoard-Windows-x64

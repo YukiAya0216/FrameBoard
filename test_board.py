@@ -15,6 +15,40 @@ import zipfile
 from unittest.mock import patch
 
 
+def test_cli(mode, exe):
+    # Exercise real argument parsing with a blank home. No model or review data is needed.
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)/'CLI 中文'
+        os.environ['FRAME_DATA'] = str(base/'资料')
+        import dispatch
+        cwd = base/'新版'
+        cwd.mkdir()
+        env = {k:v for k,v in os.environ.items() if not k.startswith(('CODEX_', 'OPENAI_'))}
+        env.update(HOME=str(base),USERPROFILE=str(base),CODEX_HOME=str(base))
+        with (base/'诊断.log').open('wb') as err:
+            cmd = dispatch.cli_command(exe,base,env,err)
+        assert cmd[-1]=='-' and cmd[cmd.index('--sandbox')+1]=='workspace-write'
+        assert cmd[cmd.index('-a')+1]=='never'
+        assert {'--no-subagents','--ignore-user-config','--ephemeral'} <= set(cmd)
+        flags = [cmd[i+1] for i,x in enumerate(cmd) if x=='--disable']
+        assert sorted(flags)==['apps','browser_use','computer_use','plugins']
+        config = []
+        if mode=='legacy':
+            assert '--web-search' not in cmd and '--strict-config' in cmd
+            config = ['--config','web_search="disabled"']
+            assert cmd[-3:-1]==config
+        else:
+            assert mode=='modern' and cmd[-3:-1]==['--web-search','disabled']
+        def check(args):
+            return subprocess.check_output(args,env=env,cwd=cwd,stdin=subprocess.DEVNULL,timeout=30)
+        check([*cmd,'--help'])
+        disabled = [arg for name in flags for arg in ('--disable',name)]
+        rows = check([*exe,*config,*disabled,'features','list']).decode().splitlines()
+        for feature in flags:
+            assert any(line.split()[0]==feature and line.split()[-1]=='false' for line in rows if line.strip())
+        print('PASS:',check([*exe,'--version']).decode().strip(),mode,'argument parsing and feature restrictions')
+
+
 def test():
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp)/'Test 中文'
@@ -24,6 +58,14 @@ def test():
         import media
         from platform_support import alive
         assert alive(os.getpid())
+        assert dispatch.search_args('  --web-search <MODE>')==['--web-search','disabled']
+        for help_text in ['', '  -c, --config <key=value>', 'See --web-search for details']:
+            try:
+                dispatch.search_args(help_text)
+            except ValueError as exc:
+                assert str(exc)==dispatch.CLI_INCOMPATIBLE
+            else:
+                raise AssertionError('Unsupported CLI accepted')
         assert media.DATA == (base/'资料').resolve()
         sample = base/'试片.mp4'
         subprocess.run([media.FF, '-v','error','-f','lavfi','-i','testsrc2=size=320x180:rate=24',
@@ -95,20 +137,36 @@ def test():
             mock.write_text("""
 import sys, json, subprocess
 from pathlib import Path
-sys.stdin.buffer.read()
+if '--help' in sys.argv:
+    assert '--web-search' not in sys.argv
+    if 'unsupported' in sys.argv: sys.exit(2)
+    print('  -c, --config <key=value>')
+    print('      --strict-config')
+    sys.exit(0)
+assert '--web-search' not in sys.argv
+assert sys.argv[-4:]==['--strict-config','--config','web_search="disabled"','-']
+assert sys.stdin.buffer.read()
 print(json.dumps({'type':'turn.started'}),flush=True)
 subprocess.run([sys.argv[1],'-v','error','-i',sys.argv[2],'-vf','eq=brightness=-0.05','-c:v','libx264','review.mp4'],check=True)
 out = Path(sys.argv[sys.argv.index('-o')+1])
 out.write_text(json.dumps(dict(summary='ok',title='preview',items=[dict(id=sys.argv[3],status='done',result='adjusted')])),encoding='utf-8')
 """,encoding='utf-8')
-            with patch.object(dispatch,'executable',return_value=[sys.executable,str(mock),media.FF,str(sample),noteid]):
-                jobid = api('/submit',dict(clip=cid,revisions={noteid:note['updated']}))['id']
-            for _ in range(300):
-                state = api('/state')
-                job = state['jobs'][cid]
-                if job['state'] not in dispatch.ACTIVE:
-                    break
-                time.sleep(.2)
+            def submit_and_wait(mode,previous=None):
+                command=[sys.executable,str(mock),media.FF,str(sample),noteid,mode]
+                with patch.object(dispatch,'executable',return_value=command):
+                    jobid=api('/submit',dict(clip=cid,revisions={noteid:note['updated']},previous=previous))['id']
+                for _ in range(300):
+                    state=api('/state')
+                    job=state['jobs'][cid]
+                    if job['state'] not in dispatch.ACTIVE:
+                        return jobid,job,state
+                    time.sleep(.2)
+                raise AssertionError('Worker timeout')
+
+            failed,job,state=submit_and_wait('unsupported')
+            assert job['state']=='failed' and job['message']==dispatch.CLI_INCOMPATIBLE
+            assert state['notes']==[note] and not (dispatch.JOBS/failed/'运行.jsonl').read_bytes()
+            jobid,job,state=submit_and_wait('legacy',failed)
             if job['state']!='done':
                 folder = dispatch.JOBS/jobid
                 for name in ['服务.log','诊断.log']:
@@ -125,8 +183,11 @@ out.write_text(json.dumps(dict(summary='ok',title='preview',items=[dict(id=sys.a
                 if not alive(media.read(dispatch.TABLE)[cid]['pid']):
                     break
                 time.sleep(.1)
-    print('PASS: upload, range, paused frames, playback sheets, notes, export, worker, output validation, acceptance')
+    print('PASS: upload, range, paused frames, playback sheets, notes, export, failed preflight, retry, worker, output validation, acceptance')
 
 
 if __name__=='__main__':
-    test()
+    if len(sys.argv)>1:
+        test_cli(sys.argv[1],sys.argv[2:])
+    else:
+        test()
