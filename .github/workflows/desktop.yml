@@ -1,0 +1,85 @@
+name: FrameBoard Desktop
+on:
+  workflow_dispatch:
+    inputs:
+      prerelease:
+        description: Publish the tested ZIP as a preview release
+        type: boolean
+        default: false
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Assemble portable package
+        run: python build_windows.py
+      - name: Check player and exercise the extracted runtime
+        shell: pwsh
+        run: |
+          node --check web/board.js
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Expand-Archive dist/FrameBoard-Windows-x64.zip -DestinationPath check
+          Copy-Item test_board.py check/FrameBoard/
+          & .\check\FrameBoard\runtime\python.exe -X utf8 -B check/FrameBoard/test_board.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FrameBoard-Windows-x64
+          path: dist/FrameBoard-Windows-x64.zip*
+          if-no-files-found: error
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Assemble Apple Silicon app
+        run: |
+          test "$(uname -m)" = arm64
+          zsh mac/build.sh
+      - name: Verify extracted bundle and test with embedded Python
+        run: |
+          ditto -x -k dist/FrameBoard-macOS-arm64.zip check
+          app="$PWD/check/帧记.app"
+          codesign --verify --strict "$app"
+          export PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1
+          export PYTHONPATH="$app/Contents/Resources/Board"
+          cp test_board.py check/
+          "$app/Contents/Resources/python/bin/python3.13" check/test_board.py
+          codesign --verify --strict "$app"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FrameBoard-macOS-arm64
+          path: dist/FrameBoard-macOS-arm64.zip*
+          if-no-files-found: error
+  release:
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.prerelease && github.ref == 'refs/heads/main')
+    needs: [windows, macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: FrameBoard-*
+          merge-multiple: true
+      - name: Publish tested preview
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          sha256sum --check *.zip.sha256
+          tag="v0.1.0-preview.${GITHUB_RUN_NUMBER}"
+          if [ "$GITHUB_REF_TYPE" = tag ]; then tag="$GITHUB_REF_NAME"; fi
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
+            --title "帧记 · Mac 与 Windows $tag" \
+            --notes "Mac 14+（Apple 芯片）下载 macOS-arm64 包，解压打开帧记.app。应用为临时签名，未经 Apple 公证。Windows 10/11 x64 下载 Windows-x64 包，完整解压，双击 Start.cmd。普通审片无需账号。自动修改需要自行安装并登录 Codex CLI。" \
+            FrameBoard-*.zip FrameBoard-*.zip.sha256
