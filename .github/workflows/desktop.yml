@@ -110,5 +110,5 @@ jobs:
           if [ "$GITHUB_REF_TYPE" = tag ]; then tag="$GITHUB_REF_NAME"; fi
           gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
             --title "帧记 · ChatGPT 侧栏、Mac 与 Windows $tag" \
-            --notes "使用 ChatGPT 网页版请下载 FrameBoard-ChatGPT-Chrome.zip，解压后在 chrome://extensions 中开启开发者模式，加载含 manifest.json 的文件夹。在 chatgpt.com 点帧记图标，勾选画面和文字，放入草稿后自行发送。无需 API 密钥。桌面版点「提交批注」可选择 Codex 或导出侧栏审片单。Mac 14+（Apple 芯片）下载 macOS-arm64 包，解压打开帧记.app。应用为临时签名，未经 Apple 公证。Windows 10/11 x64 下载 Windows-x64 包，完整解压，双击 Start.cmd。普通审片无需账号。自动修改需要自行安装并登录 Codex CLI。" \
+            --notes "使用 ChatGPT 网页版请下载 FrameBoard-ChatGPT-Chrome.zip，解压后在 chrome://extensions 中开启开发者模式，加载含 manifest.json 的文件夹。在 chatgpt.com 点帧记图标，勾选画面和文字，放入草稿后自行发送。无需 API 密钥。侧栏点「连接桌面版」，桌面版点「提交批注 → ChatGPT 网页侧栏」即可直传，无需导出。Mac 14+（Apple 芯片）下载 macOS-arm64 包，解压打开帧记.app。应用为临时签名，未经 Apple 公证。Windows 10/11 x64 下载 Windows-x64 包，完整解压，双击 Start.cmd。普通审片无需账号。自动修改需要自行安装并登录 Codex CLI。" \
             FrameBoard-*.zip FrameBoard-*.zip.sha256

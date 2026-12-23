@@ -321,3 +321,63 @@ openDB.onsuccess = async () => {
   }
 }
 openDB.onerror = () => tell('本机记录不可用，关闭侧栏前请保存图文。')
+
+// The local bridge receives only batches explicitly handed off by the desktop user.
+const localAccess = {origins:['http://127.0.0.1/*']}
+const client = crypto.randomUUID()
+let connected = false, polling = false
+async function receive(port,ack) {
+  const res = await fetch('http://127.0.0.1:'+port+'/chatgpt/receive',{
+    method:'POST',credentials:'omit',cache:'no-store',redirect:'error',
+    body:JSON.stringify({client,ack}),signal:AbortSignal.timeout(8000)
+  })
+  if (!res.ok) return false
+  const data = await res.json()
+  if (data.ready) return true
+  if (!connected || !data.review || !data.id || !db || note.value.trim()) return false
+  const incoming = parseReview(data.review)
+  incoming.key = 'received-'+data.id
+  await store('put',incoming.key,incoming)
+  if (!note.value.trim() && connected) switchProject(incoming)
+  await library()
+  tell('已收到 '+incoming.notes.length+' 条桌面批注。请勾选要带入当前对话的内容。')
+  await receive(port,data.id)
+  return true
+}
+async function poll() {
+  if (!connected || polling || !db) return
+  if (note.value.trim()) {
+    $('desktop').textContent = '添加批注后继续接收'
+    return
+  }
+  polling = true
+  try {
+    const results = await Promise.allSettled([17327,17337,17339].map(p=>receive(p)))
+    if (!connected) return
+    const online = results.some(r=>r.value)
+    $('desktop').textContent = online ? '已连接本机帧记' : '等待桌面版启动…'
+    $('desktop').classList.toggle('online',online)
+  } finally { polling = false }
+}
+function connection(enabled) {
+  connected = enabled
+  $('connect').textContent = enabled ? '断开连接' : '连接桌面版'
+  $('desktop').textContent = enabled ? '正在连接…' : '桌面版未连接'
+  $('desktop').classList.remove('online')
+  if (enabled) poll()
+}
+$('connect').onclick = async () => {
+  try {
+    if (connected) {
+      connection(false)
+      await chrome.permissions.remove(localAccess)
+    } else {
+      const allowed = await chrome.permissions.request(localAccess)
+      connection(allowed)
+      if (!allowed) tell('未允许访问本机帧记，仍可直接打开本机视频。')
+    }
+  } catch { tell('请在扩展设置中允许访问本机 127.0.0.1 后重试。') }
+}
+chrome.permissions.onRemoved.addListener(p=>{ if (p.origins?.includes(localAccess.origins[0])) connection(false) })
+chrome.permissions.contains(localAccess).then(connection)
+setInterval(poll,2000)

@@ -5,11 +5,12 @@
 <body>
 <header><img src="icon.png" width="26" height="26" alt=""><b>帧记</b><span>审片侧栏</span><button id="pick">打开文件</button></header>
 <input type="file" id="input" hidden accept="video/*,.frameboard.json,.json">
+<div id="connection" class="row"><small id="desktop">桌面版未连接</small><button id="connect" class="lite">连接桌面版</button></div>
 <main>
 <section id="welcome">
   <div class="film"><img src="icon.png" width="56" height="56" alt=""></div>
   <h2>把这一帧带进对话</h2>
-  <p>拖入本机视频，或打开桌面版导出的<br>审片单（.frameboard.json）</p>
+  <p>拖入本机视频，或点上方「连接桌面版」<br>直接接收批注和帧图</p>
   <button class="gold" id="start">选择视频或审片单</button>
 </section>
 <div id="project" hidden>
@@ -30,6 +31,7 @@
 </div>
 <div class="row" id="library" hidden><label for="history">本机记录</label><select id="history"></select></div>
 <details><summary>使用说明与隐私</summary>
+<p>连接桌面版只访问本机帧记。桌面版点击「提交批注 → ChatGPT 网页侧栏」后，这里会直接收到批注和画面，无需导出。关掉侧栏即可暂停接收。</p>
 <p>在 chatgpt.com 点浏览器工具栏里的帧记图标。视频在本机播放，按实际帧率选择步长。−1 和 +1 按时间步进，变帧率视频建议由桌面版精确取帧。</p>
 <p>批注和帧图保存在此浏览器内。重开后可查看记录，继续播放请重新选择原视频。清除此片会删除侧栏记录，原视频和桌面批注保留。</p>
 <p>点击「放入当前对话」时，所选帧图会上传到当前 ChatGPT 网页，文字填入草稿。请核对附件和对话后自己发送。不会传入整段视频、路径或其他聊天内容。</p>

@@ -1,5 +1,6 @@
 """帧记 · local review board and Codex handoff."""
 import dispatch, io, zipfile
+import threading
 import argparse, datetime, http.server, re, socket, urllib.parse, traceback
 from media import (motion_sheet, decode_frame, BASE, DB, LIB, DATA, FRAMES, CACHE, INBOX, add, getclip, index,
                    playable, capture, stamp, read, write, lock, Path, time, json, uuid, os)
@@ -80,12 +81,54 @@ def export(uid,include_frames):
         z.writestr('notes.json',json.dumps(report,ensure_ascii=False,indent=2).encode())
     return buf.getvalue()
 
-def chatgpt_review(uid):
+# Only an explicitly submitted batch crosses this in-memory, short-lived mailbox.
+PANEL_ORIGIN='chrome-extension://bbfgeielgpdcojhpnebmaiccbilkkaip'
+class PanelBridge:
+    def __init__(self):
+        self.guard=threading.Lock()
+        self.pending=None
+        self.clients={}
+
+    def receive(self,client,ack):
+        if not re.fullmatch('[a-f0-9-]{36}',client):raise ValueError('侧栏标识无效')
+        with self.guard:
+            self.clients[client]=time.monotonic()
+            job=self.pending
+            if job and job['client']==client:
+                if ack==job['id']:
+                    job['received'].set()
+                elif not job['sent']:
+                    job['sent']=True
+                    return {'id':job['id'],'review':job['review']}
+            return {'ready':True}
+
+    def send(self,review):
+        with self.guard:
+            now=time.monotonic()
+            self.clients={k:v for k,v in self.clients.items() if now-v<7}
+            if not self.clients:raise ValueError('请先在 ChatGPT 网页打开帧记侧栏，点「连接桌面版」，再重试。')
+            if len(self.clients)>1:raise ValueError('检测到多个侧栏，请只保留目标窗口的侧栏，稍等几秒再试。')
+            if self.pending:raise ValueError('正在传递上一批，请稍后再试。')
+            job=dict(id=uuid.uuid4().hex,client=next(iter(self.clients)),review=review,
+                     received=threading.Event(),sent=False)
+            self.pending=job
+        try:
+            if not job['received'].wait(12):
+                raise ValueError('未收到侧栏确认，请先检查侧栏和未保存的批注，避免重复提交。')
+            return {'count':len(review['notes'])}
+        finally:
+            with self.guard:self.pending=None
+
+PANEL=PanelBridge()
+
+def chatgpt_review(uid,revisions=None):
     """Collect only pending notes and their stored JPEGs, with no source paths."""
     import base64
     clip=getclip(uid)
     with lock('notes'):
         notes=[n for n in read(DB,[]) if n['clip']==uid and n['status']=='open' and not n.get('needsInput')]
+    if revisions is not None and revisions!={n['id']:n['updated'] for n in notes}:
+        raise ValueError('批注有变化，请重新打开提交窗口')
     if not notes:raise ValueError('当前版本没有待提交的批注')
     frames={}
     rows=[]
@@ -170,6 +213,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def handle_req(self):
         port=self.server.server_port
         host=self.headers.get('Host','')
+        if self.path=='/chatgpt/receive':
+            self.close_connection=True
+            if (self.command!='POST' or host!=f'127.0.0.1:{port}' or
+                    self.headers.get('Origin')!=PANEL_ORIGIN):return self.reply({},403)
+            length=int(self.headers.get('Content-Length',0))
+            if not 0<length<=256:return self.reply({},413)
+            req=json.loads(self.rfile.read(length))
+            return self.reply(PANEL.receive(req.get('client',''),req.get('ack')))
         if host not in [f'127.0.0.1:{port}',f'localhost:{port}'] or (self.headers.get('Sec-Fetch-Site')=='cross-site' and self.path!='/'):
             return self.reply({},403)
         path=urllib.parse.urlsplit(self.path).path
@@ -208,6 +259,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 import reminders
                 return self.reply(reminders.configure(data.get('action')))
             if path=='/decision':return self.reply(dispatch.decide(data))
+            if path=='/chatgpt':
+                return self.reply(PANEL.send(chatgpt_review(data['clip'],data.get('revisions',{}))))
             if path=='/submit':return self.reply(dispatch.submit(data),202)
             if path=='/cancel':return self.reply(dispatch.cancel(data))
             if path=='/note':return self.reply({'id':change(data)})

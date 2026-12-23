@@ -1,5 +1,6 @@
 """Package only the browser extension source files and validate its permissions."""
 from pathlib import Path
+import base64
 import hashlib
 import json
 import zipfile
@@ -11,6 +12,10 @@ def build():
     manifest = json.loads((ROOT/'extension/manifest.json').read_text(encoding='utf-8'))
     assert sorted(manifest['permissions']) == ['activeTab','scripting','sidePanel']
     assert not any(manifest.get(k) for k in ('content_scripts','host_permissions','externally_connectable'))
+    assert manifest['optional_host_permissions']==['http://127.0.0.1/*']
+    public_key = base64.b64decode(manifest['key'])
+    extension_id = ''.join(chr(97+int(c,16)) for c in hashlib.sha256(public_key).hexdigest()[:32])
+    assert 'chrome-extension://'+extension_id in (ROOT/'review.py').read_text(encoding='utf-8')
     archive = ROOT/'dist/FrameBoard-ChatGPT-Chrome.zip'
     archive.parent.mkdir(exist_ok=True)
     with zipfile.ZipFile(archive,'w',zipfile.ZIP_DEFLATED) as z:

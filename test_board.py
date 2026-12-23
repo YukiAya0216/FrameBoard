@@ -142,6 +142,37 @@ def test():
             assert base64.b64decode(bundle['frames']['36'].split(',')[1])==request('/still/'+noteid)
             assert str(base) not in json.dumps(bundle,ensure_ascii=False) and 'path' not in entry
             assert api('/state')['notes']==[note] and not api('/state')['jobs']
+            # The extension may receive only user-submitted snapshots. It cannot submit a job.
+            import uuid
+            client_id=str(uuid.uuid4())
+            def poll(ack=None):
+                return api('/chatgpt/receive',dict(client=client_id,ack=ack),Origin=review.PANEL_ORIGIN)
+            def rejected(path,payload,code,**kw):
+                try: api(path,payload,**kw)
+                except urllib.error.HTTPError as exc: assert exc.code==code
+                else: raise AssertionError('Invalid request accepted')
+            revisions={noteid:note['updated']}
+            batch=dict(clip=cid,revisions=revisions)
+            rejected('/chatgpt/receive',dict(client=client_id),403,Origin='https://chatgpt.com')
+            rejected('/submit',batch,403,Origin=review.PANEL_ORIGIN)
+            rejected('/chatgpt',batch,400)
+            assert poll()=={'ready':True}
+            rejected('/chatgpt',dict(clip=cid,revisions={}),400)
+            received=[]
+            sender=threading.Thread(target=lambda:received.append(api('/chatgpt',batch)))
+            sender.start()
+            for _ in range(80):
+                delivery=poll()
+                if 'id' in delivery: break
+                time.sleep(.05)
+            assert delivery['review']==bundle
+            assert poll()=={'ready':True}
+            assert poll(delivery['id'])=={'ready':True}
+            sender.join(timeout=4)
+            assert received==[{'count':1}] and review.PANEL.pending is None
+            assert api('/state')['notes']==[note] and not api('/state')['jobs']
+            assert api('/chatgpt/receive',dict(client=str(uuid.uuid4())),Origin=review.PANEL_ORIGIN)=={'ready':True}
+            rejected('/chatgpt',batch,400)
             mock = base/'fixture.py'
             mock.write_text("""
 import sys, json, subprocess
@@ -197,7 +228,7 @@ out.write_text(json.dumps(dict(summary='ok',title='preview',items=[dict(id=sys.a
                 if not alive(media.read(dispatch.TABLE)[cid]['pid']):
                     break
                 time.sleep(.1)
-    print('PASS: upload, range, paused frames, playback sheets, notes, export, ChatGPT handoff, failed preflight, retry, worker, output validation, acceptance')
+    print('PASS: upload, range, paused frames, playback sheets, notes, export, ChatGPT direct handoff and acknowledgement, failed preflight, retry, worker, output validation, acceptance')
 
 
 if __name__=='__main__':

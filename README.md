@@ -10,7 +10,7 @@
 
 下载 **FrameBoard-ChatGPT-Chrome.zip**，解压后在 Chrome 打开 `chrome://extensions`，开启开发者模式，点「加载已解压的扩展程序」，选择含 manifest.json 的文件夹。打开 [ChatGPT](https://chatgpt.com/)，点击工具栏里的帧记图标。Mac 和 Windows 可以单独安装这个扩展，无需 API 密钥。
 
-侧栏能直接打开本机视频、写批注，也能导入桌面版「提交批注 → ChatGPT 网页侧栏」生成的审片单。勾选条目，点「放入当前对话」会将所选画面和文字交给网页。核对附件后自己点发送。只在本机保留批注记录。详见[安装与使用说明](https://github.com/YukiAya0216/FrameBoard/blob/main/extension/使用说明.md)。
+侧栏能直接打开本机视频、写批注。已有桌面批注时，首次在侧栏点「连接桌面版」，允许访问本机 127.0.0.1。保持侧栏打开，在同一台电脑的桌面版点「提交批注 → ChatGPT 网页侧栏」即会直传，不用导出。勾选条目，点「放入当前对话」会将所选画面和文字交给网页。核对附件后自己点发送。侧栏在本机保留批注记录，交给网页的图文按你的 ChatGPT 设置处理。详见[安装与使用说明](https://github.com/YukiAya0216/FrameBoard/blob/main/extension/使用说明.md)。
 
 ## 第一次使用
 
