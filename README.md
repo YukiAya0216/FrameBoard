@@ -2,9 +2,11 @@
 
 给剪辑师和看片的人用的 Mac 和 Windows 逐帧审片板。停在需要修改的画面上，点出位置，写下意见。下次点时间码就能跳回那一帧。
 
+**切换标签页**　切去查看故事板时，审片板会在页面隐藏时暂停。回来后会显示停下来的同一帧，保留批注草稿和标记，按空格可继续播放。暂停画面按视频索引在本机单独解码，不会生成批注或写入额外帧图。刷新或关闭页面前请先保存草稿。
+
 ## 第一次使用
 
-在 [Releases 发布页](https://github.com/YukiAya0216/FrameBoard/releases) 展开 Assets，按电脑选择。GitHub 自动生成的 Source code 压缩包只有源码。私有仓库仅对已有访问权限的用户开放。
+在 [Releases 发布页](https://github.com/YukiAya0216/FrameBoard/releases) 展开 Assets，按电脑选择。GitHub 自动生成的 Source code 压缩包只有源码。公开下载无需登录 GitHub。
 
 | 电脑 | 下载 | 解压后打开 |
 | --- | --- | --- |

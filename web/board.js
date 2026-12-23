@@ -91,11 +91,68 @@ function display(i){
  }
  drawPin()
 }
+// A paused video surface can disappear when its tab is suspended. Keep an
+// independent still, keyed by clip + frame, without touching the draft or pin.
+const still=$('pausedFrame')
+let stillTimer,stillKey='',resumeTimer
+function clearStill(){
+ clearTimeout(stillTimer)
+ stillKey=''
+ still.hidden=true
+ still.removeAttribute('src')
+}
+function holdFrame(delay=140){
+ if(!idx||!v.paused)return
+ const key='/frame/'+clip.id+'/'+frame
+ if(stillKey===key)return
+ clearStill()
+ stillKey=key
+ stillTimer=setTimeout(()=>{
+  if(stillKey!==key||!v.paused)return
+  still.src=key
+ },delay)
+}
+still.onload=()=>{
+ if(v.paused&&still.getAttribute('src')===stillKey&&stillKey==='/frame/'+clip.id+'/'+frame)
+  still.hidden=false
+}
+still.onerror=()=>{
+ if(still.getAttribute('src')===stillKey)clearStill()
+}
+function restoreFrame(){
+ clearTimeout(resumeTimer)
+ if(document.hidden||!idx||loading||!v.paused)return
+ holdFrame(0)
+ // Coalesce focus/pageshow/visibility events. Never reload the whole page.
+ resumeTimer=setTimeout(()=>{
+  if(document.hidden||!idx||loading||!v.paused)return
+  if(v.error||!v.readyState||!v.getAttribute('src')){
+   v.src='/movie/'+clip.id
+   v.load()
+  }else if(!v.seeking&&!v.ended){
+   const a=idx.times[frame],b=idx.times[frame+1]??idx.end
+   const fraction=(v.currentTime*1e6-a)<(b-a)*.5 ? .6 : .4
+   v.currentTime=(a+(b-a)*fraction)/1e6
+  }
+  drawPin()
+ },60)
+}
+function leaveBoard(){
+ clearTimeout(resumeTimer)
+ if(!idx||loading)return
+ freeze()
+ holdFrame(0)
+}
+document.addEventListener('visibilitychange',()=>document.hidden?leaveBoard():restoreFrame())
+window.addEventListener('pagehide',leaveBoard)
+window.addEventListener('pageshow',restoreFrame)
+window.addEventListener('focus',restoreFrame)
 function seek(i){
  if(!idx)return
  firstPlay=false
  v.pause()
  display(i)
+ holdFrame()
  const a=idx.times[frame],b=idx.times[frame+1]??idx.end
  if(v.readyState)v.currentTime=(a+(b-a)*.45)/1e6
 }
@@ -119,8 +176,9 @@ function playUI(){
  $('screen').classList.toggle('playing',!v.paused)
 }
 v.onplay=playUI
-v.onpause=playUI
-v.onended=()=>{display(clip.count-1);playUI()}
+v.onplaying=()=>{if(!v.paused)clearStill()}
+v.onpause=()=>{playUI();if(!loading)holdFrame()}
+v.onended=()=>{display(clip.count-1);holdFrame();playUI()}
 function track(){
  if(idx&&!v.paused&&!v.seeking){
   const i=atUs(Math.round(v.currentTime*1e6))
@@ -180,12 +238,16 @@ async function switchClip(id){
  if(!next)return
  loading=true;v.pause()
  const same=clip&&clip.project===next.project&&clip.count===next.count&&clip.end===next.end
- const i=same?frame:next.start
+ const url=new URL(location.href)
+ const requested=url.searchParams.get('frame')
+ const direct=!clip&&url.hash==='#'+id&&/^\d{1,9}$/.test(requested)&&Number(requested)<next.count
+ const i=direct?Number(requested):same?frame:next.start
  $('notice').hidden=false;$('notice').textContent='载入中…'
  try{
   const meta=await api('/index/'+id)
   $('screen').classList.remove('blank')
   for(const id of ['body','send','dictate','locate'])$(id).disabled=false
+  clearStill();clearTimeout(resumeTimer)
   clip=next;idx=meta;shot=-1;frame=i;activeNote=null;openOnly=false
   reset()
   $('project').textContent=clip.project;$('version').textContent=clip.version;$('title').textContent=clip.title
@@ -193,10 +255,17 @@ async function switchClip(id){
   $('total').textContent=clip.shotCount
   $('meta').textContent=clip.width+' × '+clip.height+'   ·   '+clip.fps+' fps'
   makeTimeline();display(i);makeCards(true);render()
-  history.replaceState(null,'','#'+clip.id)
+  url.searchParams.delete('frame')
+  url.hash=clip.id
+  history.replaceState(null,'',url)
   localStorage.setItem('lastClip',clip.id)
   v.onerror=()=>{loading=false;$('notice').hidden=false;$('notice').textContent='视频不可用，请确认文件仍在原位置且没有被覆盖'}
-  v.onloadedmetadata=()=>{seek(i);firstPlay=!same&&i>0;loading=false;v.playbackRate=speed}
+  let initialLoad=true
+  v.onloadedmetadata=()=>{
+   const fromPoster=initialLoad ? !direct&&!same&&i>0 : firstPlay
+   initialLoad=false
+   seek(frame);firstPlay=fromPoster;loading=false;v.playbackRate=speed
+  }
   v.onloadeddata=()=>{$('notice').hidden=true;drawPin()}
   v.src='/movie/'+id
   v.load()

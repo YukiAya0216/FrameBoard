@@ -55,6 +55,21 @@ def test():
             assert clip['version']=='V1' and clip['count']==48
             assert request('/movie/'+cid,Range='bytes=10-20')==sample.read_bytes()[10:21]
             assert api('/index/'+cid)['times'][36]==1500000
+            # Compare the independently served pause images to sequential decoding.
+            from PIL import Image
+            with media.av.open(str(sample)) as movie:
+                for i, frame in enumerate(movie.decode(video=0)):
+                    if i in (0, 36, 47):
+                        data = request(f'/frame/{cid}/{i}')
+                        with Image.open(io.BytesIO(data)) as still:
+                            assert still.format=='PNG'
+                            assert still.tobytes()==frame.to_image().tobytes()
+            assert not list(media.FRAMES.iterdir()) and api('/state')['notes']==[]
+            try:
+                request(f'/frame/{cid}/48')
+                raise AssertionError('Out-of-range frame accepted')
+            except urllib.error.HTTPError as exc:
+                assert exc.code==400
             noteid = api('/note',dict(action='new',clip=cid,frame=36,point=[.2,.5],text='降低亮度'))['id']
             note = api('/state')['notes'][0]
             assert note['timecode']=='00:01.500' and note['point']==[.2,.5]
@@ -99,7 +114,7 @@ out.write_text(json.dumps(dict(summary='ok',title='preview',items=[dict(id=sys.a
                 if not alive(media.read(dispatch.TABLE)[cid]['pid']):
                     break
                 time.sleep(.1)
-    print('PASS: upload, range, frame, export, worker, output validation, acceptance')
+    print('PASS: upload, range, paused frames, notes, export, worker, output validation, acceptance')
 
 
 if __name__=='__main__':

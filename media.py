@@ -156,9 +156,18 @@ def getclip(uid):
     if not c:raise ValueError('找不到这个版本')
     return c
 def capture(c,i):
-    path=playable(c)
+    playable(c)
     dest=FRAMES/(c['id']+f'-F{i:06d}.jpg')
     if dest.exists():return dest
+    im=decode_frame(c,i)
+    tmp=dest.with_suffix('.'+uuid.uuid4().hex+'.tmp')
+    im.save(tmp,'JPEG',quality=96,subsampling=0)
+    os.replace(tmp,dest)
+    return dest
+
+def decode_frame(c,i):
+    if not 0<=i<c['count']:raise ValueError('帧号超出范围')
+    path=playable(c)
     us=index(c)['times'][i]
     with av.open(str(path)) as m:
         s=m.streams.video[0]
@@ -168,8 +177,5 @@ def capture(c,i):
             if round(f.time*1e6)==us:
                 im=f.to_image()
                 if f.rotation:im=im.rotate(f.rotation,expand=True)
-                tmp=dest.with_suffix('.'+uuid.uuid4().hex+'.tmp')
-                im.save(tmp,'JPEG',quality=96,subsampling=0)
-                os.replace(tmp,dest)
-                return dest
+                return im
     raise ValueError('无法核对这一帧，未提交，请重试')
