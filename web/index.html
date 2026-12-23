@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>帧记 · 私人审片板</title>
+<link rel="icon" href="/logo.svg"><link rel="stylesheet" href="/style.css">
+<script defer src="/board.js"></script>
+</head>
+<body>
+<header><div class="wrap bar">
+<div class="brand"><img src="/logo.svg" width="32" height="32" alt="">帧记</div><i class="sep"></i>
+<button id="projects" class="plain" aria-haspopup="dialog"><span id="project">选择项目</span><b data-icon="down"></b></button>
+<span class="push"></span><span id="local"><i></i>本机存储</span><button id="running" class="plain small" hidden></button><button id="bell" class="plain" title="任务与通知" aria-label="任务与通知"><b data-icon="bell"></b><span id="unread" hidden></span></button><button class="plain" id="help" title="快捷键与听写" aria-label="快捷键与听写"><b data-icon="keys"></b></button>
+<button id="export" class="plain" disabled>导出批注</button><button id="import"><b data-icon="plus"></b>添加视频</button>
+</div></header>
+<main class="wrap">
+<div id="decision" hidden class="bar">
+<strong id="reviewTitle"></strong><button id="reviewDetail" class="small plain">看修改清单</button><span class="push"></span>
+<button id="revise">需要再改</button><button id="approve" class="gold">验收通过</button>
+</div>
+<div class="stage">
+<section class="player">
+<div class="screen" id="screen">
+<video id="video" preload="auto" playsinline></video>
+<div id="pin"></div><div id="hint">点选画面中的问题位置</div>
+<div id="tag"><strong id="version"></strong><span id="title"></span></div>
+<div id="notice" hidden></div>
+</div>
+<div class="controls">
+<button id="play" class="plain" title="播放 / 暂停  空格" aria-label="播放或暂停"><b data-icon="play"></b></button>
+<button id="prev" class="plain" title="上一帧  ←" aria-label="上一帧"><b data-icon="prev"></b></button>
+<button id="next" class="plain" title="下一帧  →" aria-label="下一帧"><b data-icon="next"></b></button>
+<span class="time"><strong id="tc">00:00.000</strong> <span id="end"></span></span>
+<span class="push"></span><span id="frame" class="mono"></span><i class="sep"></i>
+<button class="plain" id="mute" title="静音  M" aria-label="静音"><b data-icon="sound"></b></button>
+<button id="rate" class="plain" title="切换播放速度">1×</button>
+<button class="plain" id="full" title="放大审片  F" aria-label="放大审片"><b data-icon="full"></b></button>
+</div>
+<div class="timeline" id="timeline" role="slider" aria-label="逐帧拖动" tabindex="0" aria-valuemin="0">
+<div id="ticks"></div><div id="strip"></div>
+<div id="head"></div><div id="marks"></div><output id="hover"></output>
+</div>
+<div class="foot"><button id="where" class="plain" title="查看镜头目录"><b data-icon="film"></b><span id="shot"></span><b data-icon="right"></b></button><span class="push"></span><span id="meta"></span></div>
+</section>
+<aside>
+<div class="tabs"><button id="comments" class="active"><b data-icon="bubble"></b>批注 <span id="count">0</span></button>
+<button id="shots"><b data-icon="grid"></b>镜头 <span id="total"></span></button>
+<span class="push"></span><button id="filter" class="plain small" title="只看待处理" aria-label="只看待处理"><b data-icon="filter"></b></button></div>
+<div id="list"></div>
+<div id="composer">
+<div class="anchor"><b data-icon="clock"></b><span class="mono" id="at"></span><span id="locked"></span><span class="push"></span>
+<button class="plain small" id="locate" title="在画面中标记一个位置"><b data-icon="pin"></b><span>标位置</span></button></div>
+<textarea rows="3" id="body" maxlength="6000" placeholder="写下这帧需要修改的地方…" aria-label="批注内容"></textarea>
+<div class="actions"><button class="plain small" id="dictate" title="使用 Windows 语音输入"><b data-icon="mic"></b>听写</button>
+<span class="push"></span><button id="cancel" class="plain small" hidden>取消</button>
+<button id="send" title="保存批注  Ctrl + Enter">添加批注<b data-icon="send"></b></button></div>
+</div>
+<div id="dispatch">
+<div class="bar"><button id="jobInfo" class="plain small" disabled>当前版本</button><span class="push"></span>
+<button id="submitCodex" class="gold" disabled>提交给 Codex</button></div>
+<div id="progressTrack" hidden></div><div id="jobOutput" class="bar" aria-live="polite" hidden><button class="plain small" id="jobText"></button><button class="plain small" id="viewNew" hidden></button></div>
+</div>
+</aside>
+</div>
+<section class="shelf"><div class="bar">
+<h2>剪辑版本</h2><span id="versions"></span><span class="push"></span><button class="arrow" id="back" aria-label="向左滚动"><b data-icon="left"></b></button><button class="arrow" id="forward" aria-label="向右滚动"><b data-icon="right"></b></button>
+</div><div id="cards"></div></section>
+</main>
+<dialog id="modal"><div class="bar"><h2 id="heading"></h2><span class="push"></span><button id="close" class="plain" aria-label="关闭"><b data-icon="close"></b></button></div><div id="inside"></div></dialog>
+<section id="alertBox" role="status" aria-live="polite" hidden>
+<div class="bar"><strong id="alertTitle"></strong><span class="push"></span><button class="plain" id="alertClose" aria-label="关闭提醒"><b data-icon="close"></b></button></div>
+<div class="bar"><span id="alertText"></span><span class="push"></span><button class="plain" id="alertJump"></button></div>
+</section>
+<div role="status" id="toast" hidden></div>
+</body></html>

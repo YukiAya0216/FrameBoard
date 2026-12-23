@@ -1,0 +1,674 @@
+'use strict'
+const $=id=>document.getElementById(id), v=$('video'), tl=$('timeline'), modal=$('modal'), box=$('body')
+const paths={
+ bell:'M5 10a7 7 0 0 1 14 0v4l2 3H3l2-3zM10 20q2 2 4 0M12 3V2',
+ plus:'M12 4v16M4 12h16',down:'M6 9l6 6 6-6',right:'M9 6l6 6-6 6',left:'M15 6l-6 6 6 6',
+ keys:'M4 5h16q2 0 2 2v10q0 2-2 2H4q-2 0-2-2V7q0-2 2-2M6 9h.3M10 9h.3M14 9h.3M18 9h.3M6 12h.3M10 12h.3M14 12h.3M18 12h.3M8 15h8',
+ play:'M5 4.5q0-2 2-1l13 7.5q1.6 1 0 2L7 20.5q-2 1-2-1Z',pause:'M5 4h5v16H5zM14 4h5v16h-5z',
+ prev:'M5 5v14M19 5l-10 7 10 7Z',next:'M19 5v14M5 5l10 7-10 7Z',
+ sound:'M11 4 6 9H3v6h3l5 5zM15 8q4 4 0 8M18 5q7 7 0 14',silent:'M11 4 6 9H3v6h3l5 5zM16 9l6 6M22 9l-6 6',
+ full:'M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5',shrink:'M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5',
+ film:'M4 4h16v16H4ZM8 4v16M16 4v16M4 9h4M4 15h4M16 9h4M16 15h4',
+ bubble:'M20.5 13.5a4 4 0 0 1-4 4H10L4 21v-4.5a4 4 0 0 1-1.5-3v-6a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4Z M7 9h9 M7 12.5h5',
+ grid:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
+ filter:'M3 6h18M6 12h12M9 18h6',clock:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 7v5l3 2',
+ pin:'M19 10q0 5-7 12-7-7-7-12a7 7 0 0 1 14 0M14.5 10a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0',
+ mic:'M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0ZM5 10v2a7 7 0 0 0 14 0v-2M12 19v3M9 22h6',
+ send:'M21 3 3 10l8 3 3 8zM11 13 21 3',close:'M6 6l12 12M6 18 18 6',check:'M4 12l5 5L20 6'
+}
+function icon(k){return '<svg aria-hidden="true" viewBox="0 0 24 24" fill="'+(['play','pause'].includes(k)?'currentColor':'none')+'" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="'+(['play','pause'].includes(k)?0:1.8)+'"><path d="'+paths[k]+'"/></svg>'}
+document.querySelectorAll('b[data-icon]').forEach(b=>b.innerHTML=icon(b.dataset.icon))
+const ico=k=>'<b>'+icon(k)+'</b>'
+const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
+const pad=(n,k=2)=>String(n).padStart(k,'0')
+function stamp(us,full=true){
+ let ms=Math.round(us/1000)
+ return pad(Math.floor(ms/60000))+':'+pad(Math.floor(ms/1000)%60)+(full?'.'+pad(ms%1000,3):'')
+}
+const clamp=(n,a,b)=>Math.max(a,Math.min(b,n))
+let firstPlay=false
+let data={clips:[],notes:[]},clip,idx,frame=0,shot=-1,tab='notes',openOnly=false,anchor=null,point=null,edit=null,pick=false,activeNote=null,loading=false,submitting=false,speed=1,timer
+function say(text,duration=3200){
+ clearTimeout(timer);$('toast').hidden=false;$('toast').textContent=text
+ timer=setTimeout(()=>$('toast').hidden=true,duration)
+}
+async function api(path,options){
+ const r=await fetch(path,options)
+ const d=await r.json()
+ if(!r.ok)throw new Error(d.error||'请检查本机服务')
+ return d
+}
+const post=d=>api('/note',{method:'POST',headers:{'X-Frame-Board':'1','Content-Type':'application/json'},body:JSON.stringify(d)})
+const projects=()=>[...new Set(data.clips.map(c=>c.project))]
+const notes=()=>data.notes.filter(n=>n.clip===clip.id).sort((a,b)=>a.frame-b.frame)
+const group=project=>data.clips.filter(c=>c.project===project).sort((a,b)=>b.version.localeCompare(a.version,'zh',{numeric:true})||b.added-a.added)
+function find(arr,value,fn=x=>x){
+ let l=0,r=arr.length
+ while(l+1<r){const m=(l+r)>>1;if(fn(arr[m])<=value)l=m;else r=m}
+ return l
+}
+const atUs=t=>find(idx.times,t)
+function sprite(i){
+ const rows=Math.ceil((idx.shots.length+16)/8)
+ return 'background:url(/sheet/'+clip.id+') '+(i%8*100/7)+'% '+(Math.floor(i/8)*100/(rows-1))+'% / 800% '+rows*100+'%'
+}
+function drawAnchor(){
+ $('at').textContent=stamp(idx.times[anchor??frame])
+ $('locked').textContent=anchor!==null?'已锁帧':''
+ $('cancel').hidden=anchor===null&&!pick
+ $('locate').classList.toggle('on',!!point||pick)
+ $('locate').lastChild.textContent=point?'移除标记':pick?'取消标记':'标位置'
+ $('screen').classList.toggle('picking',pick)
+ $('send').innerHTML=(edit?'保存修改':'添加批注')+ico('send')
+ drawPin()
+}
+function drawPin(){
+ const p=frame===anchor?point:activeNote?.frame===frame?activeNote.point:null
+ $('pin').style.display=p?'block':'none'
+ if(!p)return
+ const [x,y,w,h]=rect()
+ $('pin').style.left=x+w*p[0]+'px';$('pin').style.top=y+h*p[1]+'px'
+}
+function rect(){
+ const w=v.clientWidth,h=v.clientHeight,r=clip.width/clip.height
+ const a=Math.min(w,h*r),b=a/r
+ return [(w-a)/2,(h-b)/2,a,b]
+}
+function display(i){
+ frame=clamp(i,0,clip.count-1)
+ const us=idx.times[frame]
+ $('tc').textContent=stamp(us)
+ $('frame').textContent='F'+pad(frame,4)
+ tl.setAttribute('aria-valuenow',frame)
+ $('head').style.left='calc('+100*frame/Math.max(1,clip.count-1)+'% - 1px)'
+ if(anchor===null)$('at').textContent=stamp(us)
+ const j=find(idx.shots,frame,x=>x[0])
+ if(j!==shot){
+  shot=j
+  const label=idx.shots[j][1]
+  $('shot').textContent=(clip.kind==='自动估计'?'估计切段 ':'镜头 ')+pad(j+1)+(label?'  ·  '+label:'')
+  if(tab==='shots')highlight()
+ }
+ drawPin()
+}
+function seek(i){
+ if(!idx)return
+ firstPlay=false
+ v.pause()
+ display(i)
+ const a=idx.times[frame],b=idx.times[frame+1]??idx.end
+ if(v.readyState)v.currentTime=(a+(b-a)*.45)/1e6
+}
+function freeze(){
+ if(!v.paused){
+  v.pause()
+  seek(atUs(Math.round(v.currentTime*1e6)))
+ }
+}
+function toggle(){
+ if(!idx||loading)return
+ if(!v.paused){freeze();return}
+ if(pick){pick=false;drawAnchor()}
+ if(firstPlay||frame===clip.count-1)seek(0)
+ firstPlay=false
+ v.playbackRate=speed
+ v.play().catch(()=>say('无法播放，请检查源视频'))
+}
+function playUI(){
+ $('play').innerHTML=ico(v.paused?'play':'pause')
+ $('screen').classList.toggle('playing',!v.paused)
+}
+v.onplay=playUI
+v.onpause=playUI
+v.onended=()=>{display(clip.count-1);playUI()}
+function track(){
+ if(idx&&!v.paused&&!v.seeking){
+  const i=atUs(Math.round(v.currentTime*1e6))
+  if(i!==frame)display(i)
+ }
+ requestAnimationFrame(track)
+}
+track()
+$('play').onclick=toggle
+$('prev').onclick=()=>seek(frame-1)
+$('next').onclick=()=>seek(frame+1)
+$('mute').onclick=()=>{v.muted=!v.muted;$('mute').innerHTML=ico(v.muted?'silent':'sound')}
+$('rate').onclick=()=>{
+ const options=[.25,.5,.75,1,1.25,1.5,2]
+ speed=options[(options.indexOf(speed)+1)%options.length]
+ v.playbackRate=speed;$('rate').textContent=speed+'×'
+}
+function wide(on){document.body.classList.toggle('wide',on);$('full').innerHTML=ico(on?'shrink':'full');drawPin()}
+$('full').onclick=()=>wide(!document.body.classList.contains('wide'))
+window.onresize=()=>clip&&drawPin()
+function mapTimeline(e){
+ const r=tl.getBoundingClientRect(),f=clamp((e.clientX-r.left)/r.width,0,1)
+ const i=Math.round((clip.count-1)*f)
+ $('hover').style.display='block';$('hover').style.left=clamp(100*f,7,93)+'%'
+ $('hover').textContent=stamp(idx.times[i])
+ if(tl.hasPointerCapture(e.pointerId))seek(i)
+}
+tl.onpointerdown=e=>{if(idx&&!e.target.closest('button')){tl.setPointerCapture(e.pointerId);mapTimeline(e)}}
+tl.onpointermove=e=>{if(idx)mapTimeline(e)}
+tl.onpointerleave=tl.onpointerup=()=>$('hover').style.display='none'
+function makeTimeline(){
+ tl.setAttribute('aria-valuemax',clip.count-1)
+ $('ticks').innerHTML=Array.from({length:6},(_,i)=>'<span>'+stamp(idx.end*i/5,false)+'</span>').join('')
+ $('strip').innerHTML=Array.from({length:16},(_,i)=>'<i style="'+sprite(i)+'"></i>').join('')
+}
+function makeCards(reveal=false){
+ const list=group(clip.project)
+ $('versions').textContent=list.length
+ const rail=$('cards'),left=rail.scrollLeft
+ rail.innerHTML=list.map(c=>'<button class="card '+(c.id===clip.id?'selected':'')+'" data-id="'+c.id+'" title="'+esc(c.title)+'"><span class="thumb"><img src="/cover/'+c.id+'" alt=""><span class="badge">'+esc(c.version)+'</span><small>'+stamp(c.end,false)+'</small></span><span class="caption"><span class="truncate">'+esc(c.title)+'</span>'+ico('bubble')+'<small>'+data.notes.filter(n=>n.clip===c.id).length+'</small></span></button>').join('')
+ rail.querySelectorAll('button').forEach(b=>b.onclick=()=>switchClip(b.dataset.id))
+ rail.scrollLeft=left
+ if(reveal){
+  const sel=rail.querySelector('.selected')
+  if(sel)rail.scrollLeft=sel.offsetLeft-rail.firstChild.offsetLeft-rail.clientWidth/2+sel.clientWidth/2
+ }
+ arrows()
+}
+function arrows(){const a=$('cards');$('back').disabled=a.scrollLeft<2;$('forward').disabled=a.scrollLeft+a.clientWidth>=a.scrollWidth-2}
+$('cards').onscroll=arrows
+new ResizeObserver(arrows).observe($('cards'))
+for(const [id,dir] of [['back',-1],['forward',1]])$(id).onclick=()=>$('cards').scrollBy({left:dir*$('cards').clientWidth*.85,behavior:'smooth'})
+async function switchClip(id){
+ if(!id||loading||submitting||dispatching||id===clip?.id)return
+ if(box.value.trim()||point){say('请先提交或取消当前批注');return}
+ const next=data.clips.find(c=>c.id===id)
+ if(!next)return
+ loading=true;v.pause()
+ const same=clip&&clip.project===next.project&&clip.count===next.count&&clip.end===next.end
+ const i=same?frame:next.start
+ $('notice').hidden=false;$('notice').textContent='载入中…'
+ try{
+  const meta=await api('/index/'+id)
+  $('screen').classList.remove('blank')
+  for(const id of ['body','send','dictate','locate'])$(id).disabled=false
+  clip=next;idx=meta;shot=-1;frame=i;activeNote=null;openOnly=false
+  reset()
+  $('project').textContent=clip.project;$('version').textContent=clip.version;$('title').textContent=clip.title
+  $('end').textContent=' / '+stamp(clip.end)
+  $('total').textContent=clip.shotCount
+  $('meta').textContent=clip.width+' × '+clip.height+'   ·   '+clip.fps+' fps'
+  makeTimeline();display(i);makeCards(true);render()
+  history.replaceState(null,'','#'+clip.id)
+  localStorage.setItem('lastClip',clip.id)
+  v.onerror=()=>{loading=false;$('notice').hidden=false;$('notice').textContent='视频不可用，请确认文件仍在原位置且没有被覆盖'}
+  v.onloadedmetadata=()=>{seek(i);firstPlay=!same&&i>0;loading=false;v.playbackRate=speed}
+  v.onloadeddata=()=>{$('notice').hidden=true;drawPin()}
+  v.src='/movie/'+id
+  v.load()
+ }catch(e){say(e.message);loading=false;$('notice').hidden=true}
+}
+function highlight(){
+ const rows=$('list').children
+ for(let i=0;i<rows.length;i++)rows[i].classList.toggle('selected',i===shot)
+ const el=rows[shot]
+ if(el){const list=$('list'),y=el.offsetTop-list.offsetTop;if(y<list.scrollTop||y+el.offsetHeight>list.scrollTop+list.clientHeight)list.scrollTop=y-list.clientHeight/2+el.offsetHeight/2}
+}
+const empty='<svg viewBox="0 0 100 78" fill="none"><g stroke="#555963" stroke-width="2"><path d="M33 38q0-8 8-8h32q8 0 8 8v14q0 8-8 8v9L61 60H41q-8 0-8-8z" fill="#25272c"/><path d="M16 23q0-8 8-8h33q8 0 8 8v17q0 8-8 8H37L24 58V48q-8 0-8-8z" fill="#31343a"/></g><path stroke="#ffc366" stroke-width="2.6" stroke-linecap="round" d="M29 28h22M29 36h13M74 18l4-6m1 12 7-2M15 60l-3 4"/></svg>'
+let dispatching=false
+const active=j=>['queued','running','checking','stopping'].includes(j?.state)
+const currentJob=()=>data.jobs?.[clip?.id]
+const pendingNotes=()=>notes().filter(n=>n.status==='open'&&!n.needsInput)
+const phases={queued:'等待启动',running:'Codex 处理中',checking:'技术检查',stopping:'正在停止',cancelled:'已停止',failed:'处理失败',done:'处理完成',attention:'有批注待补充'}
+const taskRequest=(path,d)=>api(path,{method:'POST',headers:{'X-Frame-Board':'1','Content-Type':'application/json'},body:JSON.stringify(d)})
+function incoming(){
+ return liveJobs().find(j=>j.newClip===clip?.id)
+}
+function drawDecision(){
+ const j=incoming()
+ $('decision').hidden=!j
+ if(!j)return
+ $('reviewTitle').textContent=clip.version+' · '+reviewLabel(j)
+ $('reviewDetail').onclick=()=>openProgress(j)
+ for(const id of ['revise','approve'])$(id).hidden=j.decision!=='pending'
+}
+function decide(decision){
+ const j=incoming(),yes=decision==='accepted'
+ if(!j)return
+ popup(yes?'确认验收通过？':'记录为需要再改？','<p>'+esc(clip.project)+' · '+esc(clip.version)+(yes?' 将标记为已验收，旧版本和批注继续保留。':' 将保留。请在本版继续标注需要修改的位置，写完后再提交。')+'</p><div class="bar"><span class="push"></span><button id="confirmReview" class="gold">确认</button></div>')
+ $('confirmReview').onclick=async()=>{
+  try{await taskRequest('/decision',{id:j.id,clip:clip.id,decision});modal.close();await sync();say(yes?'已确认通过':'请在本版添加新的批注')}
+  catch(e){modal.close();say(e.message)}
+ }
+}
+$('approve').onclick=()=>decide('accepted')
+$('revise').onclick=()=>decide('revise')
+function renderDispatch(){
+ drawDecision()
+ $('export').disabled=!notes().length
+ const job=currentJob(),busy=active(job),n=pendingNotes().length
+ const btn=$('submitCodex'),info=$('jobInfo')
+ const more=notes().filter(n=>n.needsInput).length
+ const scope=clip.version+' · '+n+' 条待提交'
+ info.textContent=job?(reviewLabel(job)||((job.state==='attention'&&!more)?'上次处理记录':phases[job.state]))+' ›':scope
+ info.title=job?job.message:'仅提交当前版本已保存的待处理批注'
+ info.disabled=!job
+ info.className='plain small '+(busy?'working':job?.state||'')
+ const blocked=dispatching||busy||!n
+ btn.disabled=blocked
+ btn.innerHTML=busy?'<i class="spinner"></i>'+job.notes.length+' 条处理中':dispatching?'正在提交…':ico('send')+'提交给 Codex'+(job&&n?' · '+n:'')
+ btn.title=busy?'点击左边查看处理进度':scope+'。将本批批注、相关帧与必要素材交给 Codex 处理，使用当前账号额度，生成独立新版。'
+ $('viewNew').hidden=!job?.newClip
+ $('viewNew').textContent=job?.newVersion?'预览 '+job.newVersion:''
+ $('jobOutput').hidden=!job
+ $('jobText').textContent=job?.newClip?handoff(job):job?.message||''
+ $('jobText').title=job?.message||''
+ $('progressTrack').hidden=!busy
+ $('dispatch').classList.toggle('inflight',busy)
+ if(busy){
+  info.textContent=stage(job)+' ›'
+  $('progressTrack').innerHTML=milestones(job)+'<div class="readout"><span id="liveLabel"></span><span>'+(job.reviewed?'已核对 '+job.reviewed+'/'+job.notes.length+' 条':'本批 '+job.notes.length+' 条')+'</span><span data-clock="'+job.id+'">'+elapsed(job)+'</span></div>'
+  showConnection()
+ }else $('progressTrack').replaceChildren()
+}
+// Job progress uses worker events. Only real timestamps and reported counts are shown.
+const stageNames={...phases,queued:'启动中',reading:'读取审片单',working:'处理批注',render:'输出新版',checking:'技术检查与入库'}
+function reviewLabel(j){
+ if(!j?.newClip)return ''
+ if(j.decision==='accepted')return '已验收'
+ if(j.decision==='revise')return '需要再改'
+ return '待你验收'
+}
+const stage=j=>reviewLabel(j)||stageNames[j.phase]||phases[j.state]
+const liveJobs=()=>Object.values(data.jobs||{}).sort((a,b)=>b.updated.localeCompare(a.updated))
+const jobClip=j=>data.clips.find(c=>c.id===j.clip)
+const jobTitle=j=>{const c=jobClip(j);return c?c.project+' · '+c.version:'剪辑任务'}
+const shortTime=s=>s?.slice(11,19)||''
+let stream,live=false,progressScreen='',notifier='',seen=new Set(),initial=true
+const readKey='read-jobs-v1'
+function readReceipts(){
+ try{return JSON.parse(localStorage.getItem(readKey)||'[]')}catch{return []}
+}
+function receipt(j){
+ if(!j||active(j))return
+ localStorage.setItem(readKey,JSON.stringify([...new Set([...readReceipts(),j.id])].slice(-200)))
+ if($('alertBox').dataset.id===j.id)$('alertBox').hidden=true
+ renderBell()
+}
+function elapsed(j){
+ const s=Math.max(0,Math.floor(((active(j)?Date.now():Date.parse(j.updated))-Date.parse(j.created))/1000))
+ return (s>=3600?Math.floor(s/3600)+'小时 ':'')+pad(Math.floor(s/60)%60)+':'+pad(s%60)
+}
+function handoff(j){
+ if(j.decision==='accepted')return j.newVersion+' 已由你确认通过'
+ if(j.decision==='revise')return '已收到修改意见，保留当前版本'
+ return j.newVersion+' 已就绪，打开新版查看修改并验收'
+}
+function summary(j){
+ if(active(j))return stage(j)+(j.reviewed?' · 已核对 '+j.reviewed+'/'+j.notes.length+' 条':'')
+ if(j.state==='done'||j.state==='attention'){
+  const n=j.notes.length-j.applied
+  return (j.newClip?j.newVersion+' · '+reviewLabel(j)+' · 已改 '+j.applied+' 条':'未生成新版')+(n?' · '+n+' 条待补充':'')
+ }
+ return phases[j.state]+' · 批注已保留'
+}
+function milestones(j){
+ const steps=['queued','reading','working','render','checking']
+ const passed=new Set((j.events||[]).map(e=>e.phase))
+ const current=active(j)?j.phase:j.state
+ return '<div class="stages" aria-label="任务阶段">'+steps.map((p,i)=>{
+  const mode=p===current?'now':passed.has(p)?'past':''
+  return '<span class="'+mode+'">'+['启动','读取','处理','输出','检查'][i]+'</span>'
+ }).join('')+'</div>'
+}
+function renderBell(){
+ const list=liveJobs(),running=list.filter(active).length
+ const n=list.filter(j=>!active(j)&&!readReceipts().includes(j.id)).length
+ $('unread').hidden=!n;$('unread').textContent=n
+ $('running').hidden=!running
+ $('running').textContent=running+' 项处理中'
+ $('bell').classList.toggle('working',!!running)
+ document.title=(n?'('+n+') ':'')+(running?'Codex 处理中 · ':'')+'帧记 · 私人审片板'
+}
+function announce(j){
+ if(!data.nativeMac&&notifier==='enabled'&&document.hidden){
+  try{
+   const notice=new Notification(jobTitle(j),{body:summary(j),tag:'frameboard-'+j.id})
+   notice.onclick=()=>{window.focus();if(!modal.open)openProgress(j)}
+  }catch{}
+ }
+ const box=$('alertBox')
+ box.dataset.id=j.id;box.hidden=false;box.className=j.state
+ $('alertTitle').textContent=jobTitle(j)
+ $('alertText').textContent=summary(j)
+ $('alertJump').textContent=j.newClip?'预览 '+j.newVersion:'查看详情'
+ $('alertJump').onclick=()=>{
+  receipt(j)
+  if(j.newClip&&!modal.open&&!point&&!edit&&!$('body').value.trim()){wide(false);switchClip(j.newClip)}
+  else if(!modal.open)openProgress(j)
+  else say('右上角的铃铛里可以查看任务结果')
+ }
+ $('alertClose').onclick=()=>receipt(j)
+}
+function observeJobs(){
+ const list=liveJobs()
+ for(const j of [...list].reverse()){
+  if($('alertBox').dataset.id===j.id)$('alertText').textContent=summary(j)
+  if(active(j)||seen.has(j.id))continue
+  seen.add(j.id)
+  if(!initial&&!readReceipts().includes(j.id))announce(j)
+ }
+ initial=false
+ renderBell()
+ if(progressScreen==='inbox'&&modal.open)paintInbox()
+ else if(progressScreen&&modal.open){
+  const job=list.find(j=>j.id===progressScreen)
+  if(job)paintProgress(job)
+ }
+}
+function openProgress(j){
+ receipt(j)
+ popup('Codex · '+stage(j),'')
+ progressScreen=j.id
+ paintProgress(j)
+}
+function paintProgress(j){
+ const stop=['queued','running'].includes(j.state)
+ const events=j.events||[{updated:j.updated,message:j.message,phase:j.state}]
+ const results=j.results||[]
+ const scroll=$('activity')?.scrollTop||0
+ $('heading').textContent='Codex · '+stage(j)
+ $('inside').innerHTML='<strong>'+esc(jobTitle(j))+'</strong><div class="detailmeta">'+esc(summary(j))+'<span data-clock="'+j.id+'">'+elapsed(j)+'</span></div>'+
+ (active(j)?milestones(j):'')+(j.newClip?'<p>'+esc(handoff(j))+'</p>':'')+'<div id="activity">'+results.map(r=>'<div><time>'+esc(r.timecode)+'</time><span>'+esc(r.result)+'</span></div>').join('')+events.slice().reverse().map(e=>'<div><time>'+shortTime(e.updated)+'</time><span>'+esc(e.message)+'</span></div>').join('')+'</div>'+
+ '<div class="bar"><button class="plain" id="backJobs">全部任务</button><span class="push"></span>'+(stop?'<button id="stopJob">停止本次任务</button>':'')+(j.newClip?'<button class="gold" id="goNew">查看 '+esc(j.newVersion)+'</button>':'')+'</div>'
+ $('activity').scrollTop=scroll
+ $('backJobs').onclick=openInbox
+ if(stop)$('stopJob').onclick=async()=>{
+  try{await taskRequest('/cancel',{clip:j.clip,id:j.id});modal.close();await sync()}
+  catch(e){modal.close();say(e.message)}
+ }
+ if(j.newClip)$('goNew').onclick=()=>{modal.close();wide(false);switchClip(j.newClip)}
+}
+const permissions={enabled:'已开启浏览器通知',off:'仅在审片板内提醒',ask:'可开启浏览器通知',denied:'请在浏览器网站设置中允许通知',unavailable:'此浏览器仅支持板内提醒'}
+async function notificationSetting(action){
+ if(data.nativeMac){
+  if(action==='status'&&!$('notifyWeb'))return
+  try{notifier=(await taskRequest('/notifications',{action})).status}catch{notifier='error'}
+  if(!$('notifyWeb'))return
+  $('notifyStatus').textContent=({enabled:'Mac 通知已开启',off:'仅板内提醒',denied:'请在系统设置中允许帧记通知',ask:'可开启 Mac 通知'})[notifier]||'暂时无法使用 Mac 通知'
+  $('notifyWeb').textContent=notifier==='enabled'?'关闭':notifier==='denied'?'重新检查':'开启通知'
+  $('notifyWeb').onclick=()=>notificationSetting(notifier==='enabled'?'off':notifier==='denied'?'status':'enable')
+  return
+ }
+ if(action==='off')localStorage.setItem('desktop','off')
+ if(action==='enable'&&'Notification' in window){
+  try{await Notification.requestPermission();localStorage.setItem('desktop','on')}catch{}
+ }
+ notifier= !('Notification' in window)?'unavailable':localStorage.getItem('desktop')==='off'?'off':
+  ({granted:'enabled',default:'ask',denied:'denied'})[Notification.permission]
+ if(!$('notifyWeb'))return
+ $('notifyStatus').textContent=permissions[notifier]
+ $('notifyWeb').disabled=notifier==='unavailable'
+ $('notifyWeb').textContent=notifier==='enabled'?'关闭':notifier==='denied'?'重新检查':'开启通知'
+ $('notifyWeb').onclick=()=>notificationSetting(notifier==='enabled'?'off':notifier==='denied'?'status':'enable')
+}
+function paintInbox(){
+ const list=liveJobs()
+ $('inside').innerHTML='<div id="perm"><span id="notifyStatus"></span><button id="notifyWeb" class="small"></button></div><p>任务完成后打开新版即可验收。'+(data.nativeMac?'开启 Mac 通知后，后台任务结束时可收到系统提醒。':'保留此页面可收到提醒，切换到其他标签页时可使用浏览器通知。')+'</p><div id="jobRows">'+(list.length?list.map(j=>'<button class="jobrow '+j.state+'"><span class="truncate">'+esc(jobTitle(j))+'</span><small>'+shortTime(j.updated)+'</small><strong>'+esc(summary(j))+'</strong><span data-clock="'+j.id+'">'+elapsed(j)+'</span></button>').join(''):'<p>暂时没有任务</p>')+'</div>'
+ notificationSetting('status')
+ Array.from($('jobRows').querySelectorAll('button')).forEach((b,i)=>b.onclick=()=>openProgress(list[i]))
+}
+function openInbox(){
+ popup('任务与通知','')
+ progressScreen='inbox';paintInbox()
+ for(const job of liveJobs())receipt(job)
+}
+$('bell').onclick=$('running').onclick=openInbox
+$('jobInfo').onclick=()=>{const j=currentJob();if(j)openProgress(j)}
+modal.addEventListener('close',()=>{progressScreen=''})
+function clockTick(){
+ for(const e of document.querySelectorAll('[data-clock]')){
+  const job=liveJobs().find(j=>j.id===e.dataset.clock)
+  if(job)e.textContent=elapsed(job)
+ }
+}
+function showConnection(){
+ if(!$('liveLabel'))return
+ $('liveLabel').textContent=live?'实时更新':'正在重连'
+ $('liveLabel').classList.toggle('offline',!live)
+}
+function subscribe(){
+ if('EventSource' in window){
+  stream=new EventSource('/events')
+  stream.onopen=()=>{live=true;showConnection()}
+  stream.onmessage=()=>sync().catch(()=>{live=false;showConnection()})
+  stream.onerror=()=>{live=false;showConnection()}
+ }
+ document.addEventListener('visibilitychange',()=>{if(!document.hidden)sync().catch(()=>{})})
+ window.addEventListener('storage',e=>{if(e.key===readKey)renderBell()})
+ setInterval(clockTick,1000)
+ setInterval(()=>{if(!live)sync().catch(()=>{})},2600)
+ setInterval(()=>{if(live&&liveJobs().some(active))sync().catch(()=>{})},15000)
+}
+$('viewNew').onclick=()=>switchClip(currentJob()?.newClip)
+$('jobText').onclick=()=>$('jobInfo').click()
+$('submitCodex').onclick=async()=>{
+ if(!clip||loading||dispatching||submitting||active(currentJob()))return
+ if(box.value.trim()||edit||point){say('请先保存或取消输入框里的批注，再提交给 Codex');return}
+ const pending=pendingNotes()
+ if(!pending.length)return
+ const batch={clip:clip.id,previous:currentJob()?.id||null,revisions:Object.fromEntries(pending.map(n=>[n.id,n.updated]))}
+ if(!localStorage.getItem('disclosure')){
+  if(!confirm('将本批批注、对应画面及必要素材交给 Codex 处理，使用你在本机登录的账号和额度。新版保存在本机。是否继续？'))return
+  localStorage.setItem('disclosure','1')
+ }
+ dispatching=true;renderDispatch()
+ try{
+  await taskRequest('/submit',batch)
+  notificationSetting('status')
+  say('已提交 '+pending.length+' 条批注，可在这里查看进度')
+  tab='notes';openOnly=false
+ }catch(e){say(e.message,4500)}
+ finally{
+  try{await sync()}catch{say('暂时无法读取任务状态，请检查本机服务')}
+  dispatching=false;render()
+ }
+}
+
+function render(){
+ renderDispatch()
+ const list=$('list'),ns=notes()
+ $('count').textContent=ns.length
+ $('comments').classList.toggle('active',tab==='notes')
+ $('shots').classList.toggle('active',tab==='shots')
+ $('filter').hidden=tab!=='notes'
+ $('filter').classList.toggle('on',openOnly)
+ $('filter').title=openOnly?'显示全部批注':'只看待处理'
+ $('marks').innerHTML=ns.map(n=>'<button class="'+n.status+'" data-id="'+n.id+'" title="'+n.timecode+' · '+esc(n.text)+'"></button>').join('')
+ Array.from($('marks').children).forEach((b,i)=>{b.style.left=100*ns[i].frame/Math.max(1,clip.count-1)+'%';b.onclick=()=>jump(ns[i])})
+ if(tab==='shots'){
+  list.innerHTML=idx.shots.map(([f,name],i)=>'<button class="shotrow"><i style="'+sprite(i+16)+'"></i><span>'+pad(i+1)+'　'+esc(name||'自动估计切点')+'<small>'+stamp(idx.times[f])+'　F'+pad(f,4)+'</small></span></button>').join('')
+  Array.from(list.children).forEach((r,i)=>r.onclick=()=>seek(idx.shots[i][0]))
+  highlight();return
+ }
+ list.replaceChildren()
+ const visible=ns.filter(n=>!openOnly||n.status==='open')
+ if(!visible.length)list.innerHTML='<div class="empty">'+empty+'<strong>'+(openOnly?'没有待处理的批注':'还没有批注')+'</strong><span>'+(openOnly?'点击右上角筛选，查看全部批注':'暂停画面，按 C 给这一帧写批注')+'</span></div>'
+ for(const n of visible){
+  const el=document.createElement('div'),done=n.status==='done'
+  el.className='note '+n.status;el.id='n'+n.id
+  el.innerHTML='<div class="notehead"><button>'+n.timecode+'</button> F'+pad(n.frame,4)+(n.point?ico('pin'):'')+'<span class="push"></span>'+(done?'已处理':'待处理')+'</div><p>'+esc(n.text)+'</p>'+(n.result?'<div class="result">'+esc(n.result)+'</div>':'')+'<div class="actions"><button class="plain small">'+(done?'重新打开':'标为已处理')+'</button><span class="push"></span><button class="plain small">编辑</button><button class="plain small">删除</button></div>'
+  const [go,status,modify,remove]=el.querySelectorAll('button')
+  const job=currentJob()
+  const held=active(job)&&job.notes.includes(n.id)
+  if(held||n.needsInput){
+   el.querySelector('.notehead').lastChild.textContent=held?'处理中':'待补充'
+   el.classList.add('attention')
+  }
+  if(held)status.disabled=modify.disabled=remove.disabled=true
+  if(n.needsInput)modify.textContent='补充说明'
+  go.onclick=()=>jump(n)
+  status.onclick=()=>update(n,done?'open':'done')
+  modify.onclick=()=>{
+   if(box.value.trim()||point)return say('请先提交或取消当前批注')
+   jump(n);edit=n;anchor=n.frame;point=n.point;box.value=n.text;drawAnchor();box.focus()
+  }
+  remove.onclick=()=>{
+   popup('删除这条批注？','<p>'+esc(n.text)+'</p><div class="bar"><span class="push"></span><button id="keep">取消</button><button id="yes" class="gold">删除</button></div>')
+   $('keep').onclick=()=>modal.close()
+   $('yes').onclick=()=>{modal.close();update(n,'deleted')}
+  }
+  list.append(el)
+ }
+}
+function jump(n){
+ activeNote=n;seek(n.frame)
+ if(tab!=='notes'||openOnly&&n.status==='done'){tab='notes';openOnly=false;render()}
+ $('n'+n.id)?.scrollIntoView({block:'nearest'})
+}
+$('shots').onclick=$('where').onclick=()=>{if(clip){wide(false);tab='shots';render()}}
+$('comments').onclick=()=>{if(clip){tab='notes';render()}}
+$('filter').onclick=()=>{if(clip){openOnly=!openOnly;render()}}
+function reset(){
+ anchor=null;point=null;edit=null;pick=false;box.value='';box.blur();drawAnchor()
+}
+function focusNote(){
+ firstPlay=false
+ if(!idx)return
+ wide(false);freeze();box.focus()
+}
+box.onfocus=()=>{if(idx){firstPlay=false;freeze();if(anchor===null)anchor=frame;drawAnchor()}}
+box.oninput=()=>{if(idx&&anchor===null){freeze();anchor=frame;drawAnchor()}}
+box.onblur=()=>{setTimeout(()=>{if(!edit&&!pick&&!point&&!box.value&&document.activeElement!==box&&idx){anchor=null;drawAnchor()}},100)}
+$('cancel').onclick=()=>{activeNote=null;reset()}
+$('locate').onclick=()=>{
+ if(!idx||edit)return edit&&say('编辑只更改文字，原来的位置会保留')
+ freeze()
+ if(anchor===null)anchor=frame
+ seek(anchor);activeNote=null
+ if(point)point=null
+ else pick=!pick
+ drawAnchor()
+}
+$('screen').onclick=e=>{
+ if(!idx)return
+ if(!pick&&!e.altKey)return toggle()
+ freeze()
+ if(anchor!==null&&frame!==anchor){seek(anchor);return say('已回到锁定帧，请重新点选')}
+ const [x,y,w,h]=rect(),r=v.getBoundingClientRect(),a=(e.clientX-r.left-x)/w,b=(e.clientY-r.top-y)/h
+ if(a<0||a>1||b<0||b>1)return say('请点选画面内部')
+ if(edit)return
+ activeNote=null;point=[a,b];anchor=frame;pick=false;drawAnchor();focusNote()
+}
+let refreshQueue=Promise.resolve()
+function sync(){
+ refreshQueue=refreshQueue.catch(()=>{}).then(async()=>{
+  const d=await api('/state')
+  const changed=JSON.stringify(d)!==JSON.stringify(data)
+  if(!changed)return
+  const visual=JSON.stringify(d.notes)!==JSON.stringify(data.notes)||JSON.stringify(d.clips)!==JSON.stringify(data.clips)||
+     active(currentJob())!==active(d.jobs?.[clip?.id])
+  data=d
+  observeJobs()
+  if(clip&&visual){
+   const scroll=$('list').scrollTop
+   makeCards();render()
+   if(tab==='notes')$('list').scrollTop=scroll
+  }else if(clip)renderDispatch()
+ })
+ return refreshQueue
+}
+async function update(n,action){
+ try{await post({action,id:n.id,updated:n.updated});if(edit?.id===n.id)reset();if(activeNote?.id===n.id)activeNote=null;drawPin();await sync()}
+ catch(e){say(e.message)}
+}
+$('send').onclick=async()=>{
+ if(!clip||dispatching)return
+ if(!box.value.trim()){focusNote();return}
+ if(submitting)return
+ submitting=true;box.disabled=true;$('send').disabled=true
+ try{
+  const d=await post(edit?{action:'edit',id:edit.id,updated:edit.updated,text:box.value}:{action:'new',clip:clip.id,frame:anchor??frame,text:box.value,point})
+  reset();openOnly=false;tab='notes';await sync();render()
+  const n=data.notes.find(n=>n.id===d.id)
+  if(n)jump(n)
+  say('已保存到本机 · '+(n?.timecode||''),1850)
+ }catch(e){say(e.message)}
+ finally{box.disabled=false;submitting=false;$('send').disabled=false}
+}
+$('dictate').onclick=()=>{focusNote();say(data.nativeMac?'使用 Mac 听写快捷键开始口述，详见系统设置中的键盘与听写。':'按 Win + H 启动 Windows 语音输入，可能需要联网。',5500)}
+function popup(title,html){
+ progressScreen='';freeze();$('inside').innerHTML=html;$('heading').textContent=title;modal.showModal()
+}
+$('close').onclick=()=>modal.close()
+$('projects').onclick=async()=>{
+ await sync()
+ popup('切换项目',projects().map(p=>'<button class="option '+(clip?.project===p?'on':'')+'"><span class="truncate">'+esc(p)+'</span><span>'+group(p).length+' 版</span></button>').join('')||'请先添加视频')
+ Array.from($('inside').children).forEach((b,i)=>b.onclick=()=>{
+  modal.close();const p=projects()[i];if(p!==clip?.project)switchClip(group(p)[0].id)
+ })
+}
+$('help').onclick=()=>{
+ popup('快捷键与听写',[
+ ['播放或暂停','空格'],['逐帧移动','←　→'],['首帧 / 末帧','Home　End'],['跳转一秒','⇧ ←　⇧ →'],['写批注并锁定当前帧','C'],['标记画面位置',data.nativeMac?'Option + 点击画面':'Alt + 点击画面'],['保存单条批注',data.nativeMac?'⌘ Return':'Ctrl + Enter'],['放大审片 / 退出','F　Esc'],['静音','M']
+ ].map(([s,k])=>'<div class="bar">'+s+'<span class="push"></span><kbd>'+k+'</kbd></div>').join('')+'<p>点进批注框，'+(data.nativeMac?'使用 Mac 听写快捷键。':'按 Win + H 开始 Windows 语音输入。')+'</p><p>帧号从 F0000 开始。点批注时间码可回到原帧。写完后点「提交给 Codex」，当前版本所有待提交批注将交给 Codex 后台修改，使用已登录账号的额度。批注、相关帧图和必要工程内容会提供给 Codex。可点进度查看详情或停止。新版生成后打开新版，在顶部验收。没有明确改法的条目可补充说明后再提交。</p>')
+}
+$('export').onclick=()=>{
+ if(!clip||!notes().length)return
+ popup('导出批注','<p>'+esc(clip.project)+' · '+esc(clip.version)+'，共 '+notes().length+' 条。ZIP 内有可直接阅读的文本和 JSON，包含时间码、帧号、点位与处理说明。分享前请先检查内容。</p><label><input type="checkbox" id="includeFrames">附上对应帧图（可能包含敏感画面）</label><div class="bar"><span class="push"></span><button id="download" class="gold">下载 ZIP</button></div>')
+ $('download').onclick=()=>{
+  const a=document.createElement('a')
+  a.href='/export/'+clip.id+'.zip'+($('includeFrames').checked?'?frames=1':'')
+  a.download='FrameBoard-'+clip.version+'-notes.zip'
+  a.click();modal.close()
+ }
+}
+$('import').onclick=()=>{
+ if(box.value.trim()||point)return say('请先提交或取消当前批注')
+ popup('添加视频','<label>视频文件<input id="file" type="file" accept="video/*,.mkv,.mov,.m4v"></label><label>所属项目<select id="dest"><option value="">新建项目</option>'+projects().map(p=>'<option>'+esc(p)+'</option>').join('')+'</select></label><input id="name" placeholder="项目名称，默认使用文件名"><p id="message">将视频复制到本机「待审视频」文件夹。添加到已有项目会生成新版本，保留旧版批注。</p><div class="bar"><span class="push"></span><button class="gold" id="upload">开始添加</button></div>')
+ $('dest').onchange=()=>$('name').hidden=!!$('dest').value
+ $('upload').onclick=async()=>{
+  const f=$('file').files[0]
+  if(!f){$('message').textContent='请先选择视频';return}
+  $('upload').disabled=true;$('close').disabled=true;modal.oncancel=e=>e.preventDefault()
+  $('message').textContent='正在保存视频并逐帧建立索引，请稍候…'
+  try{
+   const d=await api('/upload',{method:'POST',body:f,headers:{'X-Frame-Board':'1','X-Filename':encodeURIComponent(f.name),'X-Project':encodeURIComponent($('dest').value||$('name').value.trim())}})
+   await sync();modal.close();await switchClip(d.id)
+  }catch(e){$('message').textContent=e.message}
+  finally{$('close').disabled=false;$('upload').disabled=false;modal.oncancel=null}
+ }
+}
+document.addEventListener('keydown',e=>{
+ if(modal.open||e.isComposing||!idx)return
+ if(e.target===box){
+  if(e.key==='Enter'&&(e.metaKey||e.ctrlKey)){e.preventDefault();$('send').click()}
+  if(e.key==='Escape')box.blur()
+  return
+ }
+ if(e.metaKey||e.ctrlKey||e.altKey)return
+ const key=e.key.toLowerCase()
+ if(key===' '){e.preventDefault();toggle()}
+ if(key==='arrowleft'||key==='arrowright'){
+  e.preventDefault();const dir=key==='arrowleft'?-1:1
+  seek(e.shiftKey?atUs(idx.times[frame]+dir*1e6+1):frame+dir)
+ }
+ if(key==='home'||key==='end'){e.preventDefault();seek(key==='home'?0:clip.count-1)}
+ if(key==='c'){e.preventDefault();focusNote()}
+ if(key==='m')$('mute').click()
+ if(key==='f')$('full').click()
+ if(key==='escape'){wide(false);pick=false;drawAnchor()}
+})
+async function start(){
+ await sync()
+ const c=data.clips.find(c=>c.id===(location.hash.slice(1)||localStorage.getItem('lastClip')))||data.clips[0]
+ if(data.nativeMac){
+  $('dictate').title='使用 Mac 听写'
+  $('send').title='保存批注  ⌘ Return'
+ }
+ notificationSetting('status')
+ if(c)await switchClip(c.id)
+ else{
+  for(const id of ['body','send','dictate','locate'])$(id).disabled=true
+  $('screen').classList.add('blank');$('notice').hidden=false
+  $('notice').innerHTML='<strong>添加第一支视频</strong>点击这里选择文件，视频和批注保存在本机'
+  $('notice').onclick=()=>{if(!clip)$('import').click()}
+  $('import').click()
+ }
+ subscribe()
+}
+start().catch(e=>say(e.message))

@@ -1,0 +1,175 @@
+from pathlib import Path
+import os, io, hashlib, json, subprocess, tempfile, uuid, time
+from platform_support import exclusive
+import av
+import numpy as np
+from PIL import Image, ImageOps
+import imageio_ffmpeg
+
+BASE=Path(__file__).resolve().parent
+HOME=Path(os.environ.get('LOCALAPPDATA') or Path.home()/'.local'/'share')/'FrameBoard'
+DATA=Path(os.environ.get('FRAME_DATA',HOME/'资料')).resolve()
+CACHE=DATA/'索引'
+FRAMES=DATA/'批注帧'
+INBOX=DATA.parent/'待审视频'
+for d in (CACHE,FRAMES,INBOX):d.mkdir(parents=True,exist_ok=True)
+DB=DATA/'批注.json'
+LIB=DATA/'片库.json'
+FF=imageio_ffmpeg.get_ffmpeg_exe()
+def read(p,default=None):
+    return json.loads(p.read_text(encoding='utf-8')) if p.exists() else default
+def write(p,data):
+    tmp=p.with_suffix('.'+uuid.uuid4().hex+'.tmp')
+    with tmp.open('w',encoding='utf-8') as f:
+        json.dump(data,f,ensure_ascii=False,indent=2)
+        f.flush()
+        os.fsync(f.fileno())
+    # Short-lived readers (including Windows antivirus) may hold the destination.
+    for i in range(31):
+        try:
+            os.replace(tmp,p)
+            return
+        except PermissionError:
+            if i==30:raise
+            time.sleep(.05)
+def lock(name):
+    return exclusive(DATA/(name+'.lock'))
+def signature(p):
+    s=p.stat()
+    return [s.st_size,s.st_mtime_ns]
+def digest(p):
+    h=hashlib.sha256()
+    with p.open('rb') as f:
+        for b in iter(lambda:f.read(1048576),b''):h.update(b)
+    return h.hexdigest()
+def playable(c):
+    p=Path(c['path'])
+    if not p.exists() or signature(p)!=c['stat']:
+        raise ValueError('原文件已移动或更改，请重新添加。原有批注会保留。')
+    return Path(c.get('proxy',p))
+def scan(p,shots,cover,key):
+    # Decode display timestamps instead of assuming a constant frame rate.
+    with av.open(str(p)) as container, tempfile.TemporaryFile(dir=CACHE) as thumbs:
+        s=container.streams.video[0]
+        s.codec_context.thread_count=3
+        times=[]
+        offsets=[]
+        scores=[]
+        rate=float(s.average_rate or s.guessed_rate or 30)
+        last=None
+        for i,f in enumerate(container.decode(s)):
+            if i==0:
+                w,h=f.width,f.height
+                if abs(f.rotation)==90:w,h=h,w
+                rotate=f.rotation
+            times.append(round(float(f.time)*1000000))
+            thumb=f.reformat(144,80,format='rgb24').to_ndarray()
+            if shots is None:
+                a=thumb[::3,::3].astype('int16')
+                scores.append(float(abs(a-last).mean()) if last is not None else 0)
+                last=a
+            # Compress and spool thumbnails so long clips do not fill RAM.
+            offsets.append(thumbs.tell())
+            Image.fromarray(thumb).save(thumbs,'JPEG',quality=88)
+            if i==cover or i==0:
+                still=f.to_image()
+                if rotate:still=still.rotate(rotate,expand=True)
+                still.thumbnail((600,400))
+                still.save(CACHE/(key+'-cover.jpg'),quality=90)
+        if not times or any(b<=a for a,b in zip(times,times[1:])):
+            raise ValueError('视频时间戳异常，请导出标准 MP4 再添加')
+        if not shots:
+            cuts=[0]
+            for i,v in enumerate(scores):
+                window=scores[max(0,i-5):i+6]
+                if v>27 and v==max(window) and v>2.3*np.median(window) and i-cuts[-1]>=4:cuts.append(i)
+            shots=[[i,''] for i in cuts]
+        if shots[0][0]!=0 or shots[-1][0]>=len(times) or sorted(set(t[0] for t in shots))!=[t[0] for t in shots]:
+            raise ValueError('分镜表与视频不匹配')
+        samples=[min(len(times)-1,int((j+.5)*len(times)/16)) for j in range(16)]
+        samples.extend((a+(shots[j+1][0] if j+1<len(shots) else len(times))-1)//2 for j,(a,_) in enumerate(shots))
+        sheet=Image.new('RGB',(144*8,80*((len(samples)+7)//8)))
+        for j,i in enumerate(samples):
+            thumbs.seek(offsets[i])
+            end_offset=offsets[i+1] if i+1<len(offsets) else offsets[i]+65536
+            im=Image.open(io.BytesIO(thumbs.read(end_offset-offsets[i])))
+            if rotate:im=im.rotate(rotate,expand=True)
+            sheet.paste(ImageOps.fit(im,(144,80)),(j%8*144,j//8*80))
+        sheet.save(CACHE/(key+'-sheet.jpg'),quality=88)
+        end=times[-1]+round(1e6/rate)
+        write(CACHE/(key+'.json'),dict(times=times,shots=shots,end=end))
+        return dict(width=w,height=h,fps=round(rate,3),count=len(times),end=end,shotCount=len(shots))
+
+def add(path,project='',version='',title='',shots=None,cover=None,kind='自动估计',source='',start=0):
+    p=Path(path).resolve()
+    if not p.is_file() or p.suffix.lower() not in ('.mp4','.m4v','.mov','.webm','.mkv'):
+        raise ValueError('请选择 MP4、MOV、M4V、WebM 或 MKV 视频')
+    with lock('library'):
+        lib=read(LIB,[])
+        sig=signature(p)
+        for c in lib:
+            if c['path']==str(p) and c['stat']==sig: return c
+        sha=digest(p)
+        uid=hashlib.sha256((str(p)+sha).encode()).hexdigest()[:20]
+        for c in lib:
+            if c['id']==uid:
+                c['stat']=sig
+                write(LIB,lib)
+                return c
+        project=project.strip() or p.parent.name
+        versions=[int(c['version'][1:]) for c in lib if c['project']==project and c['version'].startswith('V') and c['version'][1:].isdigit()]
+        version=version.strip() or 'V'+str(1+max(versions,default=0))
+        title=title.strip() or p.stem
+        c=dict(id=uid,project=project,version=version,title=title,path=str(p),stat=sig,sha256=sha,
+               source=source,kind=kind,start=start,added=time.time())
+        with av.open(str(p)) as m:
+            s=m.streams.video[0]
+            native=(p.suffix.lower() in ('.mp4','.m4v','.mov') and s.codec_context.name=='h264'
+                    and s.pix_fmt=='yuv420p' and all(a.codec_context.name=='aac' for a in m.streams.audio))
+            if cover is None:cover=min(45,s.frames//4)
+        if not native:
+            proxy=CACHE/(uid+'.mp4')
+            subprocess.run([FF,'-v','error','-y','-i',str(p),'-map','0:v:0','-map','0:a:0?',
+                '-vf','scale=trunc(iw/2)*2:trunc(ih/2)*2','-c:v','libx264','-threads','3','-crf','17',
+                '-preset','veryfast','-pix_fmt','yuv420p','-fps_mode','passthrough','-c:a','aac',
+                '-b:a','256k','-movflags','+faststart',str(proxy)],check=True)
+            c['proxy']=str(proxy)
+        c.update(scan(playable(c),shots,cover,uid))
+        if not native:
+            with av.open(str(p)) as original:
+                stream=original.streams.video[0]
+                if stream.frames and stream.frames!=c['count']:
+                    raise ValueError('预览和原片帧数不一致，未入库。请提供原帧率的 H.264 MP4')
+        if start>=c['count']:c['start']=0
+        playable(c)
+        lib.append(c)
+        write(LIB,lib)
+        print('已索引',p.name,c['count'],c['shotCount'],flush=True)
+        return c
+
+def index(c):return read(CACHE/(c['id']+'.json'))
+def stamp(us):
+    s,ms=divmod((us+500)//1000,1000)
+    return f'{s//60:02d}:{s%60:02d}.{ms:03d}'
+def getclip(uid):
+    c=next((c for c in read(LIB,[]) if c['id']==uid),None)
+    if not c:raise ValueError('找不到这个版本')
+    return c
+def capture(c,i):
+    path=playable(c)
+    dest=FRAMES/(c['id']+f'-F{i:06d}.jpg')
+    if dest.exists():return dest
+    us=index(c)['times'][i]
+    with av.open(str(path)) as m:
+        s=m.streams.video[0]
+        s.codec_context.thread_count=2
+        m.seek(round(us/1e6/s.time_base),stream=s,backward=True)
+        for f in m.decode(s):
+            if round(f.time*1e6)==us:
+                im=f.to_image()
+                if f.rotation:im=im.rotate(f.rotation,expand=True)
+                tmp=dest.with_suffix('.'+uuid.uuid4().hex+'.tmp')
+                im.save(tmp,'JPEG',quality=96,subsampling=0)
+                os.replace(tmp,dest)
+                return dest
+    raise ValueError('无法核对这一帧，未提交，请重试')

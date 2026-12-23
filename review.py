@@ -1,0 +1,253 @@
+"""帧记 · local review board and Codex handoff."""
+import dispatch, io, zipfile
+import argparse, datetime, http.server, re, socket, urllib.parse, traceback
+from media import (BASE, DB, LIB, DATA, FRAMES, CACHE, INBOX, add, getclip, index,
+                   playable, capture, stamp, read, write, lock, Path, time, json, uuid, os)
+
+def now():return datetime.datetime.now().astimezone().isoformat(timespec='milliseconds')
+def state():
+    with lock('notes'):
+        return snapshot(dispatch.jobs())
+def snapshot(jobs):
+    return { 'nativeMac':os.environ.get('FRAME_MAC')=='1','jobs':{k:{a:b for a,b in j.items() if a!='pid'} for k,j in jobs.items()}, 'clips':[{k:c[k] for k in ('id','project','version','title','fps','width','height','end','count','shotCount','kind','start','added')}
+                     for c in read(LIB,[])],
+             'notes':[{k:v for k,v in n.items() if k not in ('path','source','still','sha256','engineering','history')}
+                      for n in read(DB,[]) if n['status']!='deleted'] }
+def change(d):
+    with lock('notes'):
+        notes=read(DB,[])
+        cmd=d['action']
+        if cmd in ('new','edit'):
+            body=d['text'].strip()
+            if not 0<len(body)<=6000: raise ValueError('请填写 1 到 6000 字的批注')
+        if cmd=='new':
+            c=getclip(d['clip'])
+            i=d['frame']
+            if type(i)!=int or i<0 or i>=c['count']:raise ValueError('帧号超出范围')
+            meta=index(c)
+            t=meta['times'][i]
+            shots=meta['shots']
+            j=max(j for j,s in enumerate(shots) if s[0]<=i)
+            a,name=shots[j]
+            b=shots[j+1][0] if j+1<len(shots) else c['count']
+            point=d.get('point')
+            if point is not None and not (len(point)==2 and all(0<=v<=1 for v in point)):raise ValueError('标记超出画面')
+            still=capture(c,i)
+            engineering=Path(c['path']).parent/'工程'
+            note=dict(id=uuid.uuid4().hex[:12],clip=c['id'],project=c['project'],version=c['version'],
+                      title=c['title'],path=c['path'],sha256=c['sha256'],fps=c['fps'],frame=i,
+                      us=t,timecode=stamp(t),shot=j+1,shotName=name,shotRange=[a,b-1],shotFrame=i-a,
+                      shotTime=stamp(t-meta['times'][a]),basis=c['kind'],source=c['source'],
+                      engineering=str(engineering) if engineering.exists() else '',
+                      point=point,text=body,still=str(still),created=now(),status='open',result='',history=[])
+            notes.append(note)
+        else:
+            note=next((n for n in notes if n['id']==d['id']),None)
+            if not note:raise ValueError('未找到这条批注')
+            if dispatch.busy(dispatch.jobs().get(note['clip']),note['id']):
+                raise ValueError('这条批注已提交，请等本次处理结束后再编辑')
+            note.pop('needsInput',None)
+            note.pop('job',None)
+            if 'updated' in d and d['updated']!=note['updated']:raise ValueError('这条批注有变化，请刷新后再试')
+            note['history'].append({k:note[k] for k in ('updated','text','status','result')})
+            if cmd=='edit':
+                note.update(text=body,status='open',result='')
+            elif cmd in ('open','done','deleted'):
+                note.update(status=cmd,result=d.get('result',''))
+            else:raise ValueError('无效操作')
+        note['updated']=now()
+        write(DB,notes)
+        return note['id']
+
+def export(uid,include_frames):
+    clip=getclip(uid)
+    notes=sorted((n for n in state()['notes'] if n['clip']==uid),key=lambda n:n['frame'])
+    fields=('id','timecode','frame','shot','shotFrame','basis','point','text','status','result')
+    rows=[{k:n.get(k) for k in fields} for n in notes]
+    report={k:clip[k] for k in ('project','version','fps','sha256')}
+    report['notes']=rows
+    lines=[clip['project']+' · '+clip['version'], '帧号从 0 开始，坐标按画面左上角为原点。','']
+    buf=io.BytesIO()
+    with zipfile.ZipFile(buf,'w',zipfile.ZIP_DEFLATED) as z:
+        for n in rows:
+            lines.append(f"{n['timecode']}  F{n['frame']:04d}  镜头 {n['shot']}（{n['basis']}）")
+            if n['point']:lines.append('位置  横向 {:.1%}  纵向 {:.1%}'.format(*n['point']))
+            lines.extend([n['text'],n['result'],''])
+        if include_frames:
+            for frame in sorted(set(n['frame'] for n in rows)):
+                z.write(capture(clip,frame),f'frames/F{frame:06d}.jpg')
+        z.writestr('notes.txt',('\r\n'.join(lines)).encode('utf-8-sig'))
+        z.writestr('notes.json',json.dumps(report,ensure_ascii=False,indent=2).encode())
+    return buf.getvalue()
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    protocol_version='HTTP/1.1'
+    def log_message(self,*args):pass
+    def reply(self,data,status=200,mime='application/json'):
+        if not isinstance(data,bytes):data=json.dumps(data,ensure_ascii=False).encode()
+        self.send_response(status)
+        self.send_header('Content-Type',mime)
+        self.send_header('Content-Length',str(len(data)))
+        self.send_header('Cache-Control','no-store')
+        self.send_header('X-Content-Type-Options','nosniff')
+        self.send_header('Content-Security-Policy',"default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'")
+        self.end_headers()
+        if self.command!='HEAD':self.wfile.write(data)
+    def movie(self,p):
+        size=p.stat().st_size
+        start,end=0,size-1
+        r=self.headers.get('Range')
+        if r:
+            match=re.fullmatch(r'bytes=(\d*)-(\d*)',r)
+            if not match or not any(match.groups()):return self.reply({},416)
+            first,last=match.groups()
+            if first:
+                start=int(first)
+                if last:end=min(end,int(last))
+            else:start=max(0,size-int(last))
+            if start>end:return self.reply({},416)
+        self.send_response(206 if r else 200)
+        self.send_header('Content-Type','video/mp4')
+        self.send_header('Content-Length',str(end-start+1))
+        self.send_header('Accept-Ranges','bytes')
+        self.send_header('Cross-Origin-Resource-Policy','same-origin')
+        if r:self.send_header('Content-Range',f'bytes {start}-{end}/{size}')
+        self.end_headers()
+        if self.command=='HEAD':return
+        with p.open('rb') as f:
+            f.seek(start)
+            while start<=end:
+                block=f.read(min(256*1024,end-start+1))
+                if not block:break
+                self.wfile.write(block)
+                start+=len(block)
+    def events(self):
+        # Only broadcast invalidation. The client re-reads a consistent locked snapshot.
+        self.close_connection=True
+        self.send_response(200)
+        self.send_header('Content-Type','text/event-stream')
+        self.send_header('Cache-Control','no-store')
+        self.send_header('Connection','close')
+        self.send_header('Cross-Origin-Resource-Policy','same-origin')
+        self.end_headers()
+        last=None
+        heartbeat=time.monotonic()
+        while True:
+            sig=tuple(p.stat().st_mtime_ns if p.exists() else 0 for p in (dispatch.TABLE,LIB,DB))
+            if sig!=last:
+                self.wfile.write(b'retry: 1700\ndata: update\n\n')
+                last=sig
+            elif time.monotonic()-heartbeat>=12:
+                self.wfile.write(b': keepalive\n\n')
+            else:
+                time.sleep(.35)
+                continue
+            self.wfile.flush()
+            heartbeat=time.monotonic()
+    def handle_req(self):
+        port=self.server.server_port
+        host=self.headers.get('Host','')
+        if host not in [f'127.0.0.1:{port}',f'localhost:{port}'] or (self.headers.get('Sec-Fetch-Site')=='cross-site' and self.path!='/'):
+            return self.reply({},403)
+        path=urllib.parse.urlsplit(self.path).path
+        if self.command=='POST':
+            self.close_connection=True
+            if self.headers.get('Origin')!='http://'+host or self.headers.get('X-Frame-Board')!='1':return self.reply({},403)
+            length=int(self.headers.get('Content-Length',0))
+            if path=='/upload':
+                if not 0<length<=16*1024**3:raise ValueError('请选择 16 GB 以内的非空视频')
+                name=Path(urllib.parse.unquote(self.headers['X-Filename'])).name
+                if not name.lower().endswith(('.mp4','.mov','.m4v','.mkv','.webm')):raise ValueError('不支持这个格式')
+                if ':' in name or Path(name).is_reserved() or len(name)>120:
+                    raise ValueError('请使用较短的普通视频文件名')
+                dest=INBOX/name
+                if dest.exists():dest=INBOX/(dest.stem+'-'+uuid.uuid4().hex[:6]+dest.suffix)
+                tmp=INBOX/(uuid.uuid4().hex+'.part')
+                try:
+                    with tmp.open('xb') as out:
+                        while length:
+                            block=self.rfile.read(min(length,1024*1024))
+                            if not block:raise ValueError('文件传输中断')
+                            out.write(block)
+                            length-=len(block)
+                    if os.name=='nt':os.rename(tmp,dest)
+                    else:os.link(tmp,dest)
+                finally:tmp.unlink(missing_ok=True)
+                try:
+                    c=add(dest,urllib.parse.unquote(self.headers.get('X-Project','')) or dest.stem)
+                except Exception:
+                    dest.unlink(missing_ok=True)
+                    raise
+                return self.reply({'id':c['id']})
+            if not 0<length<=80000:return self.reply({},413)
+            data=json.loads(self.rfile.read(length))
+            if path=='/notifications' and os.environ.get('FRAME_MAC')=='1':
+                import reminders
+                return self.reply(reminders.configure(data.get('action')))
+            if path=='/decision':return self.reply(dispatch.decide(data))
+            if path=='/submit':return self.reply(dispatch.submit(data),202)
+            if path=='/cancel':return self.reply(dispatch.cancel(data))
+            if path=='/note':return self.reply({'id':change(data)})
+        if path=='/events' and self.command=='GET':return self.events()
+        if path=='/ping':return self.reply({'app':'frame-board-portable-1'})
+        if path=='/state':return self.reply(state())
+        m=re.fullmatch('/export/([a-f0-9]{20})[.]zip',path)
+        if m:
+            return self.reply(export(m.group(1),urllib.parse.urlsplit(self.path).query=='frames=1'),mime='application/zip')
+        if path in ('/','/board.js','/style.css','/logo.svg'):
+            file='index.html' if path=='/' else path[1:]
+            mime={'html':'text/html; charset=utf-8','js':'text/javascript; charset=utf-8','css':'text/css; charset=utf-8','svg':'image/svg+xml'}[file.split('.')[-1]]
+            return self.reply((BASE/'web'/file).read_bytes(),mime=mime)
+        m=re.fullmatch('/(movie|index|sheet|cover|still)/([a-f0-9]+)',path)
+        if m:
+            what,uid=m.groups()
+            if what=='still':
+                n=next(n for n in read(DB,[]) if n['id']==uid and n['status']!='deleted')
+                return self.reply(Path(n['still']).read_bytes(),mime='image/jpeg')
+            c=getclip(uid)
+            if what=='movie':return self.movie(playable(c))
+            if what=='index':return self.reply(index(c))
+            return self.reply((CACHE/(uid+'-'+what+'.jpg')).read_bytes(),mime='image/jpeg')
+        self.reply({},404)
+    def do_GET(self):
+        try:self.handle_req()
+        except (ConnectionError,socket.timeout):pass
+        except ValueError as e:self.reply({'error':str(e)},400)
+        except Exception:
+            traceback.print_exc()
+            self.reply({'error':'处理失败，请检查视频文件或服务日志'},500)
+    do_HEAD=do_POST=do_GET
+
+class Server(http.server.ThreadingHTTPServer):
+    allow_reuse_address=os.name!='nt'
+    def server_bind(self):
+        if os.name=='nt':self.socket.setsockopt(socket.SOL_SOCKET,socket.SO_EXCLUSIVEADDRUSE,1)
+        super().server_bind()
+    request_queue_size=32
+    def handle_error(self,request,client_address):
+        import sys
+        if not isinstance(sys.exc_info()[1],ConnectionError):super().handle_error(request,client_address)
+
+if __name__=='__main__':
+    parser=argparse.ArgumentParser()
+    parser.add_argument('cmd',nargs='?',default='serve',choices=['serve','pending','all','done','open','add'])
+    parser.add_argument('arg',nargs='?')
+    parser.add_argument('--result',default='')
+    parser.add_argument('--project',default='')
+    parser.add_argument('--version',default='')
+    parser.add_argument('--title',default='')
+    parser.add_argument('--cuts',type=Path,help='JSON array of [startFrame, shotName]')
+    parser.add_argument('--source',default='')
+    parser.add_argument('--port',type=int,default=17337)
+    args=parser.parse_args()
+    if args.cmd=='serve':
+        with Server(('127.0.0.1',args.port),Handler) as srv:srv.serve_forever()
+    elif args.cmd=='add':
+        cuts=read(args.cuts) if args.cuts else None
+        if args.cuts and not cuts:parser.error('缺少有效的切点表')
+        c=add(args.arg,args.project,args.version,args.title,cuts,kind='工程分镜' if cuts else '自动估计',source=args.source)
+        print(f"http://127.0.0.1:{args.port}/#{c['id']}")
+    elif args.cmd in ('pending','all'):
+        print(json.dumps([{k:v for k,v in n.items() if k!='history'} for n in read(DB,[])
+                          if n['status']=='open' or args.cmd=='all' and n['status']!='deleted'],ensure_ascii=False,indent=2))
+    else:print(change(dict(action=args.cmd,id=args.arg,result=args.result)))
