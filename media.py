@@ -2,6 +2,7 @@ from pathlib import Path
 import os, io, hashlib, json, subprocess, tempfile, uuid, time
 from platform_support import exclusive
 import av
+import threading
 import numpy as np
 from PIL import Image, ImageOps
 import imageio_ffmpeg
@@ -172,7 +173,10 @@ def indexed_frames(c,i,count,limit=None):
     stop=min(i+count,len(times))
     with av.open(str(path)) as m:
         stream=m.streams.video[0]
-        stream.codec_context.thread_count=2
+        stream.codec_context.thread_count=3 if limit else 2
+        if limit:
+            stream.thread_type='AUTO'
+            scaler=av.video.reformatter.VideoReformatter()
         m.seek(round(times[i]/1e6/stream.time_base),stream=stream,backward=True)
         for f in m.decode(stream):
             us=round(f.time*1e6)
@@ -181,7 +185,8 @@ def indexed_frames(c,i,count,limit=None):
             rotation=f.rotation
             if limit and max(f.width,f.height)>limit:
                 scale=limit/max(f.width,f.height)
-                f=f.reformat(max(1,round(f.width*scale)),max(1,round(f.height*scale)),format='rgb24')
+                f=scaler.reformat(f,max(1,round(f.width*scale)),max(1,round(f.height*scale)),
+                                  format='rgb24',interpolation='FAST_BILINEAR')
             im=f.to_image()
             if rotation:im=im.rotate(rotation,expand=True)
             yield im
@@ -192,11 +197,54 @@ def indexed_frames(c,i,count,limit=None):
 def decode_frame(c,i):
     return list(indexed_frames(c,i,1))[0]
 
+# Each idle iterator is positioned at an exact presentation frame. Pop it
+# before decoding so concurrent requests never share a live codec context.
+_motion_lock=threading.Lock()
+_motion_idle={}
+
+def _expire_motion(key):
+    with _motion_lock:
+        cached=_motion_idle.get(key)
+        if not cached or cached[1] is not threading.current_thread():return
+        del _motion_idle[key]
+    cached[0].close()
+
 def motion_sheet(c,i):
-    # Short, independent 4 x 3 previews. Only full-resolution frames are used for notes.
-    for j,im in enumerate(indexed_frames(c,i,12,960)):
-        if j==0:
-            w,h=im.size
-            sheet=Image.new('RGB',(w*4,h*3))
-        sheet.paste(im,(j%4*w,j//4*h))
+    if not 0<=i<c['count']:raise ValueError('帧号超出范围')
+    path=playable(c)
+    source=(c['id'],str(path),*signature(path))
+    with _motion_lock:
+        cached=_motion_idle.pop((source,i),None)
+    if cached:
+        frames,timer=cached
+        timer.cancel()
+    else:
+        frames=indexed_frames(c,i,c['count']-i,960)
+    stop=min(i+12,c['count'])
+    try:
+        for j in range(stop-i):
+            im=next(frames)
+            if j==0:
+                w,h=im.size
+                sheet=Image.new('RGB',(w*4,h*3))
+            sheet.paste(im,(j%4*w,j//4*h))
+    except Exception:
+        frames.close()
+        raise
+    if stop==c['count']:
+        frames.close()
+    else:
+        key=(source,stop)
+        # At most two warm decoders, even after rapid seeks or tab changes.
+        timer=threading.Timer(3,_expire_motion,args=(key,))
+        timer.daemon=True
+        with _motion_lock:
+            old=_motion_idle.pop(key,None)
+            if len(_motion_idle)>=2:
+                old=_motion_idle.pop(next(iter(_motion_idle)))
+            _motion_idle[key]=(frames,timer)
+            timer.start()
+        if old:
+            old[1].cancel()
+            old[0].close()
     return sheet

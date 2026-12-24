@@ -99,7 +99,7 @@ let stillTimer,stillKey='',resumeTimer
 // indexed local images, independent of the browser's video presentation layer.
 const motion=$('motion'),crop=$('crop'),compat=$('compat')
 const sheets=new Map()
-let sheetStart=0,shown=-1,primeTimer
+let sheetStart=0,shown=-1,primeTimer,buffering=false
 const playerKey='frameboard.playback'
 const requestedPlayer=new URL(location.href).searchParams.get('player')
 let frameMode=(requestedPlayer||localStorage.getItem(playerKey))==='frames'
@@ -131,11 +131,17 @@ function getSheet(start){
  img.alt=''
  img.draggable=false
  sheets.set(start,img)
- img.onload=()=>{if(!v.paused)paintMotion()}
+ img.onload=()=>{
+  if(sheets.get(start)!==img||document.hidden||!frameMode||loading)return
+  if(!v.paused||buffering)paintMotion()
+  else if(start===sheetStart&&(firstPlay?start===0:frame>=start&&frame<start+12))getSheet(start+12)
+ }
  img.onerror=()=>{
   if(sheets.get(start)!==img)return
+  // Defer a failed speculative request until that sheet is actually needed.
+  if(start!==sheetStart){img.failed=true;return}
   dropSheet(start)
-  if(!v.paused&&frameMode){
+  if((!v.paused||buffering)&&frameMode){
    freeze()
    say('兼容画面加载失败，已暂停。请检查本机服务后重试，或关闭兼容播放。',5000)
   }
@@ -143,16 +149,40 @@ function getSheet(start){
  img.src='/motion/'+clip.id+'/'+start
  return img
 }
+// Keep at most the current sheet and three successors. Request in order
+// to reuse the local decoder. A late sheet must not chase a moving clock.
+function fillBuffer(i,depth=4){
+ const aligned=sheetStart+Math.floor((i-sheetStart)/12)*12
+ sheetStart=sheets.has(aligned)?aligned:i
+ for(const k of sheets.keys())if(k<sheetStart||k>=sheetStart+12*depth||(k-sheetStart)%12)dropSheet(k)
+ if(sheets.get(sheetStart)?.failed)dropSheet(sheetStart)
+ for(let n=0;n<depth;n++){
+  const img=getSheet(sheetStart+n*12)
+  if(!img||!img.complete||!img.naturalWidth)break
+ }
+ return sheets.get(sheetStart)
+}
+function startMedia(){
+ buffering=false
+ v.play().catch(e=>{
+  if(e.name==='AbortError')return
+  playUI();holdFrame();say('无法播放，请检查源视频')
+ })
+}
 function paintMotion(){
- if(!frameMode||!idx||loading||v.paused||v.seeking)return
+ if(!frameMode||!idx||loading||document.hidden||(v.paused&&!buffering)||v.seeking)return
  const i=atUs(Math.round(v.currentTime*1e6))
- if(i<sheetStart)sheetStart=i
- const start=sheetStart+Math.floor((i-sheetStart)/12)*12
- for(const k of sheets.keys())if(k!==start&&k!==start+12)dropSheet(k)
- const img=getSheet(start)
- if(!img.complete||!img.naturalWidth)return
- getSheet(start+12)
- if(shown===i&&img.parentNode===crop)return
+ const img=fillBuffer(i),start=sheetStart
+ if(!img?.complete||!img.naturalWidth){
+  if(!buffering){
+   buffering=true
+   v.pause()
+   playUI()
+  }
+  return
+ }
+ if(buffering)startMedia()
+ if(shown===i&&img.parentNode===crop&&!motion.hidden)return
  const offset=i-start
  img.style.left=-(offset%4)*100+'%'
  img.style.top=-Math.floor(offset/4)*100+'%'
@@ -164,20 +194,18 @@ function paintMotion(){
 }
 function primeMotion(){
  clearTimeout(primeTimer)
- if(!frameMode||!idx||document.hidden)return
+ if(!frameMode||!idx||document.hidden||buffering)return
  primeTimer=setTimeout(()=>{
-  if(!frameMode||!v.paused||document.hidden||loading)return
-  for(const k of sheets.keys())if(k!==frame)dropSheet(k)
-  sheetStart=frame
-  getSheet(frame)
- },220)
+  if(!frameMode||!v.paused||buffering||document.hidden||loading)return
+  fillBuffer(firstPlay?0:frame,2)
+ },100)
 }
 function setFrameMode(enabled){
  frameMode=enabled
  localStorage.setItem(playerKey,enabled?'frames':'native')
  compat.setAttribute('aria-pressed',String(enabled))
  compat.title=enabled?'正在用本机解码画面，点击恢复原生播放':'播放黑屏时可切换为本机逐帧解码'
- if(!enabled){resetMotion();if(!v.paused)clearStill();return}
+ if(!enabled){resetMotion();if(buffering)startMedia();if(!v.paused)clearStill();return}
  sheetStart=frame
  if(v.paused)primeMotion()
  else paintMotion()
@@ -222,11 +250,11 @@ still.onerror=()=>{
 }
 function restoreFrame(){
  clearTimeout(resumeTimer)
- if(document.hidden||!idx||loading||!v.paused)return
+ if(document.hidden||!idx||loading||!v.paused||buffering)return
  holdFrame(0)
  // Coalesce focus/pageshow/visibility events. Never reload the whole page.
  resumeTimer=setTimeout(()=>{
-  if(document.hidden||!idx||loading||!v.paused)return
+  if(document.hidden||!idx||loading||!v.paused||buffering)return
   if(v.error||!v.readyState||!v.getAttribute('src')){
    v.src='/movie/'+clip.id
    v.load()
@@ -251,40 +279,43 @@ window.addEventListener('focus',resumeDisplay)
 function seek(i){
  if(!idx)return
  firstPlay=false
+ if(buffering){buffering=false;playUI()}
  v.pause()
  display(i)
  holdFrame()
+ primeMotion()
  const a=idx.times[frame],b=idx.times[frame+1]??idx.end
  if(v.readyState)v.currentTime=(a+(b-a)*.45)/1e6
 }
 function freeze(){
- if(!v.paused){
+ if(buffering||!v.paused){
   v.pause()
   seek(frameMode&&!motion.hidden&&shown>=0 ? shown : atUs(Math.round(v.currentTime*1e6)))
  }
 }
 function toggle(){
  if(!idx||loading)return
- if(!v.paused){freeze();return}
+ if(buffering||!v.paused){freeze();return}
  if(pick){pick=false;drawAnchor()}
  if(firstPlay||frame===clip.count-1)seek(0)
  firstPlay=false
- if(frameMode){
-  clearTimeout(primeTimer)
-  sheetStart=frame
-  getSheet(frame)
- }
  v.playbackRate=speed
- v.play().catch(()=>say('无法播放，请检查源视频'))
+ if(!frameMode){startMedia();return}
+ clearTimeout(primeTimer)
+ buffering=true
+ playUI()
+ fillBuffer(frame)
+ paintMotion()
 }
 function playUI(){
- $('play').innerHTML=ico(v.paused?'play':'pause')
- $('screen').classList.toggle('playing',!v.paused)
+ const playing=buffering||!v.paused
+ $('play').innerHTML=ico(playing?'pause':'play')
+ $('screen').classList.toggle('playing',playing)
 }
 v.onplay=playUI
 v.onplaying=()=>{if(!v.paused){if(frameMode)paintMotion();else clearStill()}}
-v.onpause=()=>{playUI();if(!loading)holdFrame()}
-v.onended=()=>{display(clip.count-1);holdFrame();playUI()}
+v.onpause=()=>{playUI();if(!loading&&!buffering)holdFrame()}
+v.onended=()=>{buffering=false;display(clip.count-1);holdFrame();playUI()}
 function track(){
  if(frameMode)paintMotion()
  else if(idx&&!v.paused&&!v.seeking){
@@ -344,7 +375,7 @@ async function switchClip(id){
  if(box.value.trim()||point){say('请先提交或取消当前批注');return}
  const next=data.clips.find(c=>c.id===id)
  if(!next)return
- loading=true;v.pause()
+ loading=true;buffering=false;v.pause();playUI()
  const same=clip&&clip.project===next.project&&clip.count===next.count&&clip.end===next.end
  const url=new URL(location.href)
  const requested=url.searchParams.get('frame')

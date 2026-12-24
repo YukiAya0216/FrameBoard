@@ -273,7 +273,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if m:
             sheet=motion_sheet(getclip(m[1]),int(m[2]))
             buf=io.BytesIO()
-            sheet.save(buf,'JPEG',quality=92)
+            sheet.save(buf,'JPEG',quality=88)
             return self.reply(buf.getvalue(),mime='image/jpeg')
         m=re.fullmatch(r'/frame/([a-f0-9]{20})/([0-9]{1,9})',path)
         if m:

@@ -108,15 +108,21 @@ def test():
                             assert still.tobytes()==frame.to_image().tobytes()
             # Confirm the 4x3 compatibility previews use the correct presentation frames.
             from PIL import ImageChops, ImageStat
-            for start in [7, 46]:
-                with Image.open(io.BytesIO(request(f'/motion/{cid}/{start}'))) as sheet:
-                    assert sheet.format=='JPEG' and sheet.size==(1280,540)
-                    for offset in range(min(12,48-start)):
-                        x,y=offset%4*320,offset//4*180
-                        tile=sheet.crop((x,y,x+320,y+180))
-                        expected=media.decode_frame(clip,start+offset)
-                        diff=ImageChops.difference(tile,expected)
-                        assert max(ImageStat.Stat(diff).mean)<10
+            # Separate HTTP requests should share the sequential decoder.
+            # Count preview decodes only, not the full-resolution checks below.
+            with patch.object(media,'indexed_frames',wraps=media.indexed_frames) as decoded:
+                for start in [7, 19, 31, 43, 46]:
+                    with Image.open(io.BytesIO(request(f'/motion/{cid}/{start}'))) as sheet:
+                        assert sheet.format=='JPEG' and sheet.size==(1280,540)
+                        for offset in range(min(12,48-start)):
+                            x,y=offset%4*320,offset//4*180
+                            tile=sheet.crop((x,y,x+320,y+180))
+                            expected=media.decode_frame(clip,start+offset)
+                            diff=ImageChops.difference(tile,expected)
+                            assert max(ImageStat.Stat(diff).mean)<10
+                starts=[call.args[1] for call in decoded.call_args_list if len(call.args)>3]
+                assert starts==[7,46],starts
+                assert not media._motion_idle
             assert not list(media.FRAMES.iterdir()) and api('/state')['notes']==[]
             try:
                 request(f'/frame/{cid}/48')
