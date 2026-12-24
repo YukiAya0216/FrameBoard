@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "帧记 · ChatGPT 审片侧栏",
-  "version": "0.5.0",
-  "version_name": "0.5.0-preview.13",
+  "version": "0.5.1",
+  "version_name": "0.5.1-preview.14",
   "description": "本机看视频、逐帧标注、选择音频范围，将勾选的画面和文字放入当前 ChatGPT 草稿。由你确认发送。",
   "minimum_chrome_version": "116",
   "permissions": [

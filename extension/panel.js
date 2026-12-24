@@ -107,6 +107,8 @@ function switchProject(next,file) {
   $('hint').textContent=''
   $('title').textContent=''
   $('count').textContent='批注 · 0'
+  $('retryMovie').hidden=true
+  retryAt=null
   sound.reset(file)
   video.pause()
   video.removeAttribute('src')
@@ -284,7 +286,26 @@ $('all').onclick = () => {
 }
 for (const rate of [23.976,24,25,29.97,30,48,50,59.94,60]) $('fps').add(new Option(rate+' fps',rate))
 $('fps').value = '24'
-video.onloadedmetadata = () => { $('seek').max = video.duration; sound.ready() }
+let retryAt=null
+video.onloadedmetadata = () => {
+  $('seek').max = video.duration
+  sound.ready()
+  if (retryAt!==null) video.currentTime=retryAt
+}
+video.onloadeddata=()=>{
+  if (!video.error && retryAt!==null) {
+    retryAt=null
+    $('retryMovie').hidden=true
+    tell('已重新读取视频，批注草稿仍在原处。')
+  }
+}
+$('retryMovie').onclick=()=>{
+  if (!source || opening) return
+  retryAt=retryAt ?? video.currentTime
+  presented=null
+  video.src=source
+  video.load()
+}
 video.ontimeupdate = () => {
   $('seek').value = video.currentTime
   $('clock').textContent = stamp(video.currentTime)
@@ -292,7 +313,12 @@ video.ontimeupdate = () => {
 }
 video.onplay = () => { sound.playing(); $('play').textContent = 'Ⅱ' }
 video.onpause = () => { $('play').textContent = '▶' }
-video.onerror = () => { if (source) tell('浏览器无法解码此视频，请用桌面版打开并导出审片单。') }
+video.onerror = () => {
+  if (!source || !video.error) return
+  sound.stop()
+  $('retryMovie').hidden=false
+  tell('视频读取中断 · E'+video.error.code+'。可重新读取，若仍失败请用桌面版打开。')
+}
 video.onseeking = () => { presented = null }
 function onFrame(_,meta) {
   presented = meta.mediaTime

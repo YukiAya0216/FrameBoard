@@ -46,9 +46,16 @@ def digest(p):
     return h.hexdigest()
 def playable(c):
     p=Path(c['path'])
-    if not p.exists() or signature(p)!=c['stat']:
-        raise ValueError('原文件已移动或更改，请重新添加。原有批注会保留。')
-    return Path(c.get('proxy',p))
+    try:
+        actual=signature(p)
+    except FileNotFoundError:
+        raise ValueError('原片路径不存在，请将文件放回登记位置。') from None
+    if actual!=c['stat']:
+        raise ValueError('原片大小或修改时间与登记时不同，请核对版本。')
+    proxy=Path(c.get('proxy',p))
+    if proxy!=p and not proxy.is_file():
+        raise ValueError('播放副本缺失，请检查本机索引目录。')
+    return proxy
 def scan(p,shots,cover,key):
     # Decode display timestamps instead of assuming a constant frame rate.
     with av.open(str(p)) as container, tempfile.TemporaryFile(dir=CACHE) as thumbs:

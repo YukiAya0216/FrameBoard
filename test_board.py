@@ -109,6 +109,26 @@ def test():
             assert clip['version']=='V1' and clip['count']==48
             assert request('/movie/'+cid,Range='bytes=10-20')==sample.read_bytes()[10:21]
             assert api('/index/'+cid)['times'][36]==1500000
+            assert request('/movie/'+cid+'?retry=1',Range='bytes=0-0')==sample.read_bytes()[:1]
+            # A short sharing violation should not turn into a permanent player error.
+            real_open=Path.open
+            denied=[]
+            def temporary_busy(path,*args,**kwargs):
+                if path==Path(clip['path']) and len(denied)<2:
+                    denied.append(1)
+                    raise PermissionError()
+                return real_open(path,*args,**kwargs)
+            with patch.object(Path,'open',temporary_busy):
+                assert request('/movie/'+cid,Range='bytes=0-0')==sample.read_bytes()[:1]
+                assert len(denied)==2
+            for bad,reason in [(dict(clip,path=str(base/'missing.mp4')),'路径不存在'),
+                               (dict(clip,stat=[0,0]),'修改时间'),
+                               (dict(clip,proxy=str(base/'missing.mp4')),'播放副本')]:
+                with patch.object(review,'getclip',return_value=bad):
+                    try:request('/movie/'+cid,Range='bytes=0-0')
+                    except urllib.error.HTTPError as exc:
+                        assert exc.code==400 and reason in json.load(exc)['error']
+                    else:raise AssertionError('unavailable media served')
             # Compare the independently served pause images to sequential decoding.
             from PIL import Image
             with media.av.open(str(sample)) as movie:

@@ -41,3 +41,6 @@
 !/extension/icon.png
 !/extension/使用说明.md
 !/test_extension.cjs
+
+!/test_playback.py
+!/test_playback.cjs

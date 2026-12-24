@@ -221,15 +221,23 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if last:end=min(end,int(last))
             else:start=max(0,size-int(last))
             if start>end:return self.reply({},416)
-        self.send_response(206 if r else 200)
-        self.send_header('Content-Type','video/mp4')
-        self.send_header('Content-Length',str(end-start+1))
-        self.send_header('Accept-Ranges','bytes')
-        self.send_header('Cross-Origin-Resource-Policy','same-origin')
-        if r:self.send_header('Content-Range',f'bytes {start}-{end}/{size}')
-        self.end_headers()
-        if self.command=='HEAD':return
-        with p.open('rb') as f:
+        # Open before sending 206. Windows can temporarily deny access to a new file.
+        for attempt in range(3):
+            try:
+                stream=p.open('rb')
+                break
+            except PermissionError:
+                if attempt==2:raise
+                time.sleep(.08)
+        with stream as f:
+            self.send_response(206 if r else 200)
+            self.send_header('Content-Type','video/mp4')
+            self.send_header('Content-Length',str(end-start+1))
+            self.send_header('Accept-Ranges','bytes')
+            self.send_header('Cross-Origin-Resource-Policy','same-origin')
+            if r:self.send_header('Content-Range',f'bytes {start}-{end}/{size}')
+            self.end_headers()
+            if self.command=='HEAD':return
             f.seek(start)
             while start<=end:
                 block=f.read(min(256*1024,end-start+1))
@@ -351,7 +359,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 n=next(n for n in read(DB,[]) if n['id']==uid and n['status']!='deleted')
                 return self.reply(Path(n['still']).read_bytes(),mime='image/jpeg')
             c=getclip(uid)
-            if what=='movie':return self.movie(playable(c))
+            if what=='movie':
+                try:return self.movie(playable(c))
+                except PermissionError:return self.reply({'error':'暂时无法读取视频，请检查文件权限或占用。'},503)
             if what=='index':return self.reply(index(c))
             return self.reply((CACHE/(uid+'-'+what+'.jpg')).read_bytes(),mime='image/jpeg')
         self.reply({},404)

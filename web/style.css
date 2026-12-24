@@ -276,3 +276,7 @@ body.wide .stage{grid-template-columns:1fr}
 #inside .folderRow{font-size:14px}
 #folderName:focus{border-color:var(--gold)}
 @media(max-width:780px){#emptyFolder{grid-template-columns:1fr}.startFolder{grid-row:1}header .bar{flex-wrap:wrap;height:auto;gap:6px;padding:10px 0}#projects{max-width:55%}}
+
+#notice.fault{top:auto;bottom:12px;transform:translateX(-50%);max-width:94%;width:max-content;display:flex;align-items:center;gap:12px;font-size:13px;padding:8px 12px}
+#notice.fault button{color:var(--gold);padding:4px 10px}
+#notice.fault small{white-space:nowrap;color:#b5b8bf}

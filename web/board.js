@@ -273,6 +273,76 @@ still.onload=()=>{
 still.onerror=()=>{
  if(still.getAttribute('src')===stillKey)clearStill()
 }
+// Recovery belongs to one media load. Never let a late probe reload another clip.
+let loadEpoch=0,probing=false,attempts=[],retryTimer,seekTimer
+function cancelRecovery(){
+ loadEpoch++;probing=false;attempts=[]
+ clearTimeout(retryTimer);clearTimeout(seekTimer)
+ $('notice').classList.remove('fault')
+ $('notice').replaceChildren()
+}
+function reloadVideo(){
+ if(!clip)return
+ clearTimeout(retryTimer);clearTimeout(seekTimer)
+ loadEpoch++;probing=false
+ $('notice').hidden=true
+ v.src='/movie/'+clip.id+'?retry='+Date.now()
+ v.load()
+}
+function mediaReady(){
+ if(!clip||v.error||v.readyState<2)return
+ if(probing){loadEpoch++;probing=false;clearTimeout(retryTimer)}
+ $('notice').hidden=true
+ $('notice').classList.remove('fault')
+ drawPin()
+}
+async function playbackFailed(){
+ const error=v.error
+ if(!error||!clip||probing)return
+ const id=clip.id,epoch=++loadEpoch
+ probing=true;loading=false;buffering=false
+ clearTimeout(seekTimer);clearTimeout(resumeTimer)
+ v.pause();playUI();holdFrame(0)
+ const valid=()=>epoch===loadEpoch&&clip?.id===id&&!!v.error
+ // Ask for one byte on the same path. A browser decode error says nothing
+ // about whether the file has moved.
+ let message='',temporary='',available=false
+ const controller=new AbortController()
+ const deadline=setTimeout(()=>controller.abort(),3500)
+ try{
+  const result=await fetch('/movie/'+id,{cache:'no-store',headers:{Range:'bytes=0-0'},signal:controller.signal})
+  if(result.status===503)temporary=(await result.json()).error||''
+  else if(result.status===400)message=(await result.json()).error||''
+  else if(result.status===206)available=(await result.arrayBuffer()).byteLength===1
+  else await result.body?.cancel()
+ }catch{}finally{clearTimeout(deadline)}
+ if(!valid())return
+ const now=Date.now()
+ attempts=attempts.filter(t=>now-t<30000)
+ if(!message&&attempts.length<2){
+  attempts.push(now)
+  retryTimer=setTimeout(()=>{if(valid())reloadVideo()},attempts.length===1?250:900)
+  return
+ }
+ probing=false
+ const notice=$('notice')
+ notice.classList.add('fault')
+ notice.textContent=message||temporary||(!available?'视频读取中断，请检查本机帧记服务。':
+  error.code===3?'浏览器解码中断。':error.code===4?'文件可读，浏览器未能载入视频。':'视频传输中断。')
+ const retry=document.createElement('button')
+ retry.textContent='重试'
+ retry.onclick=e=>{e.stopPropagation();if(valid()){attempts=[];reloadVideo()}}
+ notice.append(retry)
+ const status=document.createElement('small')
+ status.textContent='F'+pad(frame,4)+' · E'+error.code
+ notice.append(status)
+ notice.hidden=false
+}
+function positionMedia(){
+ if(!idx||!v.readyState||v.error)return
+ const a=idx.times[frame],b=idx.times[frame+1]??idx.end
+ v.currentTime=(a+(b-a)*.45)/1e6
+}
 function restoreFrame(){
  clearTimeout(resumeTimer)
  if(document.hidden||!idx||loading||!v.paused||buffering)return
@@ -280,10 +350,9 @@ function restoreFrame(){
  // Coalesce focus/pageshow/visibility events. Never reload the whole page.
  resumeTimer=setTimeout(()=>{
   if(document.hidden||!idx||loading||!v.paused||buffering)return
-  if(v.error||!v.readyState||!v.getAttribute('src')){
-   v.src='/movie/'+clip.id
-   v.load()
-  }else if(!v.seeking&&!v.ended){
+  if(v.error||probing)return
+  if(!v.getAttribute('src'))reloadVideo()
+  else if(v.readyState&&!v.seeking&&!v.ended){
    const a=idx.times[frame],b=idx.times[frame+1]??idx.end
    const fraction=(v.currentTime*1e6-a)<(b-a)*.5 ? .6 : .4
    v.currentTime=(a+(b-a)*fraction)/1e6
@@ -301,7 +370,7 @@ document.addEventListener('visibilitychange',()=>document.hidden?leaveBoard():re
 window.addEventListener('pagehide',leaveBoard)
 window.addEventListener('pageshow',resumeDisplay)
 window.addEventListener('focus',resumeDisplay)
-function seek(i){
+function seek(i,scrubbing=false){
  stopListening()
  if(!idx)return
  if(audioRange&&i!==audioRange[0]&&!edit&&!box.value.trim()){
@@ -313,8 +382,10 @@ function seek(i){
  display(i)
  holdFrame()
  primeMotion()
- const a=idx.times[frame],b=idx.times[frame+1]??idx.end
- if(v.readyState)v.currentTime=(a+(b-a)*.45)/1e6
+ clearTimeout(seekTimer)
+ // Dragging updates the timecode immediately. Coalesce overlapping byte ranges.
+ if(scrubbing)seekTimer=setTimeout(positionMedia,65)
+ else positionMedia()
 }
 function freeze(){
  stopListening()
@@ -326,6 +397,7 @@ function freeze(){
 function toggle(){
  stopListening()
  if(!idx||loading)return
+ if(v.error){if(!probing)reloadVideo();return}
  if(buffering||!v.paused){freeze();return}
  if(pick){pick=false;drawAnchor()}
  if(firstPlay||frame===clip.count-1)seek(0)
@@ -649,11 +721,15 @@ function mapTimeline(e){
  const i=Math.round((clip.count-1)*f)
  $('hover').style.display='block';$('hover').style.left=clamp(100*f,7,93)+'%'
  $('hover').textContent=stamp(idx.times[i])
- if(tl.hasPointerCapture(e.pointerId))seek(i)
+ if(tl.hasPointerCapture(e.pointerId))seek(i,e.type==='pointermove')
 }
 tl.onpointerdown=e=>{if(idx&&!e.target.closest('button')){tl.setPointerCapture(e.pointerId);mapTimeline(e)}}
 tl.onpointermove=e=>{if(idx)mapTimeline(e)}
-tl.onpointerleave=tl.onpointerup=()=>$('hover').style.display='none'
+tl.onpointerleave=()=>$('hover').style.display='none'
+tl.onpointerup=e=>{
+ if(idx&&tl.hasPointerCapture(e.pointerId))mapTimeline(e)
+ $('hover').style.display='none'
+}
 function makeTimeline(){
  tl.setAttribute('aria-valuemax',clip.count-1)
  $('ticks').innerHTML=Array.from({length:6},(_,i)=>'<span>'+stamp(idx.end*i/5,false)+'</span>').join('')
@@ -681,6 +757,7 @@ async function switchClip(id){
  const next=data.clips.find(c=>c.id===id)
  if(!next)return
  stopListening()
+ cancelRecovery();v.onerror=v.onloadeddata=v.oncanplay=null
  loading=true;buffering=false;v.pause();playUI()
  const same=clip&&clip.project===next.project&&clip.count===next.count&&clip.end===next.end
  const url=new URL(location.href)
@@ -707,17 +784,18 @@ async function switchClip(id){
   url.hash=clip.id
   history.replaceState(null,'',url)
   localStorage.setItem('folderClip:'+folder,clip.id)
-  v.onerror=()=>{loading=false;$('notice').hidden=false;$('notice').textContent='视频不可用，请确认文件仍在原位置且没有被覆盖'}
+  v.onerror=playbackFailed
   let initialLoad=true
   v.onloadedmetadata=()=>{
+   if(clip?.id!==id||!v.readyState||v.error)return
    const fromPoster=initialLoad ? !direct&&!same&&i>0 : firstPlay
    initialLoad=false
    seek(frame);firstPlay=fromPoster;loading=false;v.playbackRate=speed
   }
-  v.onloadeddata=()=>{$('notice').hidden=true;drawPin()}
+  v.onloadeddata=v.oncanplay=mediaReady
   v.src='/movie/'+id
   v.load()
- }catch(e){say(e.message);loading=false;$('notice').hidden=true}
+ }catch(e){v.onerror=playbackFailed;v.onloadeddata=v.oncanplay=mediaReady;say(e.message);loading=false;$('notice').hidden=true}
 }
 function highlight(){
  const rows=$('list').children
@@ -1208,7 +1286,8 @@ function folderScreen(empty){
 }
 function emptyFolder(name){
  buffering=false;v.pause()
- v.onerror=v.onloadedmetadata=v.onloadeddata=null
+ cancelRecovery()
+ v.onerror=v.onloadedmetadata=v.onloadeddata=v.oncanplay=null
  clearTimeout(resumeTimer);clearStill();resetMotion();resetSound()
  if(idx)reset()
  v.removeAttribute('src');v.load()
