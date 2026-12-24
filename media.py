@@ -108,17 +108,18 @@ def add(path,project='',version='',title='',shots=None,cover=None,kind='自动�
         raise ValueError('请选择 MP4、MOV、M4V、WebM 或 MKV 视频')
     with lock('library'):
         lib=read(LIB,[])
+        project=project.strip() or p.parent.name
         sig=signature(p)
         for c in lib:
-            if c['path']==str(p) and c['stat']==sig: return c
+            if c['project']==project and c['path']==str(p) and c['stat']==sig: return c
         sha=digest(p)
-        uid=hashlib.sha256((str(p)+sha).encode()).hexdigest()[:20]
+        # Keep legacy IDs. The same original can be reviewed independently in two folders.
         for c in lib:
-            if c['id']==uid:
+            if c['project']==project and c['path']==str(p) and c['sha256']==sha:
                 c['stat']=sig
                 write(LIB,lib)
                 return c
-        project=project.strip() or p.parent.name
+        uid=hashlib.sha256(json.dumps([str(p),sha,project]).encode()).hexdigest()[:20]
         versions=[int(c['version'][1:]) for c in lib if c['project']==project and c['version'].startswith('V') and c['version'][1:].isdigit()]
         version=version.strip() or 'V'+str(1+max(versions,default=0))
         title=title.strip() or p.stem

@@ -1,17 +1,42 @@
 """帧记 · local review board and Codex handoff."""
 import dispatch, io, zipfile
-import threading
+import threading, hashlib
 import argparse, datetime, http.server, re, socket, urllib.parse, traceback
 from media import (waveform, motion_sheet, decode_frame, BASE, DB, LIB, DATA, FRAMES, CACHE, INBOX, add, getclip, index,
                    playable, capture, stamp, read, write, lock, Path, time, json, uuid, os)
+
+FOLDERS=DATA/'项目夹.json'
+
+def folder_id(name):
+    return hashlib.sha256(name.encode()).hexdigest()[:20]
+
+def folders(clips):
+    # Older libraries remain untouched. A folder can exist before the first clip.
+    saved=read(FOLDERS, {})
+    names=dict.fromkeys(saved.get('names',[])+[c['project'] for c in clips])
+    return dict(home=saved.get('home',''),folders=[dict(name=n,id=folder_id(n)) for n in names])
+
+def select_folder(name):
+    if not isinstance(name,str) or not name.strip():
+        raise ValueError('请输入项目夹名称')
+    name=name.strip()
+    with lock('folders'):
+        existing={f['name'] for f in folders(read(LIB,[]))['folders']}
+        if name not in existing and (len(name)>120 or not name.isprintable()):
+            raise ValueError('请使用 120 字以内的单行项目名')
+        saved=read(FOLDERS,{})
+        names=list(dict.fromkeys([name]+saved.get('names',[])))
+        write(FOLDERS,dict(home=name,names=names))
+    return dict(name=name,id=folder_id(name))
 
 def now():return datetime.datetime.now().astimezone().isoformat(timespec='milliseconds')
 def state():
     with lock('notes'):
         return snapshot(dispatch.jobs())
 def snapshot(jobs):
-    return { 'nativeMac':os.environ.get('FRAME_MAC')=='1','jobs':{k:{a:b for a,b in j.items() if a!='pid'} for k,j in jobs.items()}, 'clips':[{k:c[k] for k in ('id','project','version','title','fps','width','height','end','count','shotCount','kind','start','added')}
-                     for c in read(LIB,[])],
+    clips=read(LIB,[])
+    return {**folders(clips), 'nativeMac':os.environ.get('FRAME_MAC')=='1','jobs':{k:{a:b for a,b in j.items() if a!='pid'} for k,j in jobs.items()}, 'clips':[{k:c[k] for k in ('id','project','version','title','fps','width','height','end','count','shotCount','kind','start','added')}
+                     for c in clips],
              'notes':[{k:v for k,v in n.items() if k not in ('path','source','still','sha256','engineering','history')}
                       for n in read(DB,[]) if n['status']!='deleted'] }
 def change(d):
@@ -168,7 +193,7 @@ def chatgpt_review(uid,revisions=None):
             text=f'【{label}，未附声音】{text}'
         rows.append(dict(frame=frame,us=n['us'],text=text,point=n['point'],shot=n['shot'],
                          shotFrame=n['shotFrame'],estimated=n['basis']=='自动估计',**audio))
-    return dict(format='frameboard/1',title=clip['project']+' · '+clip['version'],notes=rows,frames=frames)
+    return dict(format='frameboard/1',project=clip['project'],title=clip['project']+' · '+clip['version'],notes=rows,frames=frames)
 
 class Handler(http.server.BaseHTTPRequestHandler):
     protocol_version='HTTP/1.1'
@@ -223,7 +248,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         last=None
         heartbeat=time.monotonic()
         while True:
-            sig=tuple(p.stat().st_mtime_ns if p.exists() else 0 for p in (dispatch.TABLE,LIB,DB))
+            sig=tuple(p.stat().st_mtime_ns if p.exists() else 0 for p in (dispatch.TABLE,LIB,FOLDERS,DB))
             if sig!=last:
                 self.wfile.write(b'retry: 1700\ndata: update\n\n')
                 last=sig
@@ -258,6 +283,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if not name.lower().endswith(('.mp4','.mov','.m4v','.mkv','.webm')):raise ValueError('不支持这个格式')
                 if ':' in name or Path(name).is_reserved() or len(name)>120:
                     raise ValueError('请使用较短的普通视频文件名')
+                # An explicit empty header means “new folder from filename”.
+                project=(urllib.parse.unquote(self.headers['X-Project']).strip() if 'X-Project' in self.headers
+                         else read(FOLDERS,{}).get('home',''))
                 dest=INBOX/name
                 if dest.exists():dest=INBOX/(dest.stem+'-'+uuid.uuid4().hex[:6]+dest.suffix)
                 tmp=INBOX/(uuid.uuid4().hex+'.part')
@@ -272,7 +300,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     else:os.link(tmp,dest)
                 finally:tmp.unlink(missing_ok=True)
                 try:
-                    c=add(dest,urllib.parse.unquote(self.headers.get('X-Project','')) or dest.stem)
+                    c=add(dest,project or dest.stem)
                 except Exception:
                     dest.unlink(missing_ok=True)
                     raise
@@ -283,6 +311,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 import reminders
                 return self.reply(reminders.configure(data.get('action')))
             if path=='/decision':return self.reply(dispatch.decide(data))
+            if path=='/folder':return self.reply(select_folder(data.get('name')))
             if path=='/chatgpt':
                 return self.reply(PANEL.send(chatgpt_review(data['clip'],data.get('revisions',{}))))
             if path=='/submit':return self.reply(dispatch.submit(data),202)
@@ -347,7 +376,7 @@ class Server(http.server.ThreadingHTTPServer):
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser()
-    parser.add_argument('cmd',nargs='?',default='serve',choices=['serve','pending','all','done','open','add'])
+    parser.add_argument('cmd',nargs='?',default='serve',choices=['serve','pending','all','done','open','add','folder'])
     parser.add_argument('arg',nargs='?')
     parser.add_argument('--result',default='')
     parser.add_argument('--project',default='')
@@ -359,10 +388,13 @@ if __name__=='__main__':
     args=parser.parse_args()
     if args.cmd=='serve':
         with Server(('127.0.0.1',args.port),Handler) as srv:srv.serve_forever()
+    elif args.cmd=='folder':
+        folder=select_folder(args.arg)
+        print(f"http://127.0.0.1:{args.port}/#folder-{folder['id']}")
     elif args.cmd=='add':
         cuts=read(args.cuts) if args.cuts else None
         if args.cuts and not cuts:parser.error('缺少有效的切点表')
-        c=add(args.arg,args.project,args.version,args.title,cuts,kind='工程分镜' if cuts else '自动估计',source=args.source)
+        c=add(args.arg,args.project or read(FOLDERS,{}).get('home',''),args.version,args.title,cuts,kind='工程分镜' if cuts else '自动估计',source=args.source)
         print(f"http://127.0.0.1:{args.port}/#{c['id']}")
     elif args.cmd in ('pending','all'):
         print(json.dumps([{k:v for k,v in n.items() if k!='history'} for n in read(DB,[])

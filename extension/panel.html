@@ -13,9 +13,17 @@
   <a id="download" target="_blank" rel="noopener noreferrer">下载新版插件</a>
   <a id="changes" target="_blank" rel="noopener noreferrer">查看更新</a>
 </section>
+<div class="row folders">
+ <label for="folders">项目夹</label><select id="folders" disabled><option value="">默认项目夹</option></select>
+ <button id="newFolder" class="lite" disabled>＋ 新建项目夹</button>
+</div>
+<form class="row folders" id="folderForm" hidden>
+ <input id="folderName" maxlength="120" required aria-label="项目夹名称" placeholder="项目夹名称" autocomplete="off">
+ <button class="gold">打开</button><button type="button" class="lite" id="cancelFolder">取消</button>
+</form>
 <section id="welcome">
   <div class="film"><img src="icon.png" width="56" height="56" alt=""></div>
-  <h2>把这一帧带进对话</h2>
+  <h2 id="welcomeTitle">把这一帧带进对话</h2>
   <p>拖入本机视频，或点上方「连接桌面版」<br>直接接收批注和帧图</p>
   <button class="gold" id="start">选择视频或审片单</button>
 </section>
@@ -48,13 +56,14 @@
   <div class="row section"><strong id="count">批注</strong><button class="lite" id="all">全选</button></div>
   <div id="list"></div>
 </div>
-<div class="row" id="library" hidden><label for="history">本机记录</label><select id="history"></select></div>
+<div class="row" id="library" hidden><label for="history">夹内记录</label><select id="history"></select></div>
 <div class="row" id="versionRow"><small id="version"></small><button class="lite" id="checkUpdate">检查更新</button></div>
 <div id="checkResult" role="status"></div>
 <details><summary>使用说明与隐私</summary>
 <label><input type="checkbox" id="autoCheck"> 打开侧栏时每天检查一次 GitHub 公开版本</label>
 <p>仅查询发布信息，不传影片和批注。更新时解压并覆盖原插件目录，在 chrome://extensions 点「重新加载」。请先保存批注，卸载会清空记录。</p>
 <p>本机视频点「音频批注」，点击波形定位，拖动选段。左右键逐帧，Shift 加左右键调末帧。单听时点「音频批注」锁定听到的位置。点「画面批注」或按 Esc 返回并保留文字。只将时间码、选中的文字和帧图放入对话，不上传声音。</p>
+<p>每集可先建项目夹，再打开视频。旧版记录在默认项目夹，带项目名的桌面审片单会进入同名项目夹。</p>
 <p>连接桌面版只访问本机帧记。桌面版点击「提交批注 → ChatGPT 网页侧栏」后，这里会直接收到批注和画面，无需导出。关掉侧栏即可暂停接收。</p>
 <p>在 chatgpt.com 点浏览器工具栏里的帧记图标。视频在本机播放，按实际帧率选择步长。−1 和 +1 按时间步进，变帧率视频建议由桌面版精确取帧。</p>
 <p>批注和帧图保存在此浏览器内。重开后可查看记录，继续播放请重新选择原视频。清除此片会删除侧栏记录，原视频和桌面批注保留。</p>

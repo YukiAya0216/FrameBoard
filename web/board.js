@@ -1,6 +1,7 @@
 'use strict'
 const $=id=>document.getElementById(id), v=$('video'), tl=$('timeline'), modal=$('modal'), box=$('body')
 const paths={
+ folder:'M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z',
  bell:'M5 10a7 7 0 0 1 14 0v4l2 3H3l2-3zM10 20q2 2 4 0M12 3V2',
  plus:'M12 4v16M4 12h16',down:'M6 9l6 6 6-6',right:'M9 6l6 6-6 6',left:'M15 6l-6 6 6 6',
  keys:'M4 5h16q2 0 2 2v10q0 2-2 2H4q-2 0-2-2V7q0-2 2-2M6 9h.3M10 9h.3M14 9h.3M18 9h.3M6 12h.3M10 12h.3M14 12h.3M18 12h.3M8 15h8',
@@ -39,7 +40,7 @@ async function api(path,options){
  return d
 }
 const post=d=>api('/note',{method:'POST',headers:{'X-Frame-Board':'1','Content-Type':'application/json'},body:JSON.stringify(d)})
-const projects=()=>[...new Set(data.clips.map(c=>c.project))]
+const projects=()=>data.folders.map(f=>f.name)
 const notes=()=>data.notes.filter(n=>n.clip===clip.id).sort((a,b)=>a.frame-b.frame)
 const group=project=>data.clips.filter(c=>c.project===project).sort((a,b)=>b.version.localeCompare(a.version,'zh',{numeric:true})||b.added-a.added)
 function find(arr,value,fn=x=>x){
@@ -346,7 +347,7 @@ function playUI(){
 v.onplay=playUI
 v.onplaying=()=>{if(!v.paused){if(frameMode)paintMotion();else clearStill()}}
 v.onpause=()=>{playUI();if(!loading&&!buffering)holdFrame()}
-v.onended=()=>{buffering=false;display(clip.count-1);holdFrame();playUI()}
+v.onended=()=>{if(!clip)return;buffering=false;display(clip.count-1);holdFrame();playUI()}
 function track(){
  if(frameMode)paintMotion()
  else if(idx&&!v.paused&&!v.seeking){
@@ -676,8 +677,7 @@ $('cards').onscroll=arrows
 new ResizeObserver(arrows).observe($('cards'))
 for(const [id,dir] of [['back',-1],['forward',1]])$(id).onclick=()=>$('cards').scrollBy({left:dir*$('cards').clientWidth*.85,behavior:'smooth'})
 async function switchClip(id){
- if(!id||loading||submitting||dispatching||id===clip?.id)return
- if(box.value.trim()||point){say('请先提交或取消当前批注');return}
+ if(!id||id===clip?.id||!canSwitch())return
  const next=data.clips.find(c=>c.id===id)
  if(!next)return
  stopListening()
@@ -690,8 +690,10 @@ async function switchClip(id){
  $('notice').hidden=false;$('notice').textContent='载入中…'
  try{
   const meta=await api('/index/'+id)
-  $('screen').classList.remove('blank')
-  for(const id of ['body','send','dictate','locate'])$(id).disabled=false
+  if(!meta?.times?.length)throw Error('缺少视频索引，请检查资料目录')
+  if(hasDraft()||submitting)throw Error('请先完成当前批注')
+  folder=next.project
+  folderScreen(false)
   clearStill();clearTimeout(resumeTimer);resetMotion();resetSound()
   clip=next;idx=meta;shot=-1;frame=i;activeNote=null;openOnly=false
   reset()
@@ -704,7 +706,7 @@ async function switchClip(id){
   url.searchParams.delete('player')
   url.hash=clip.id
   history.replaceState(null,'',url)
-  localStorage.setItem('lastClip',clip.id)
+  localStorage.setItem('folderClip:'+folder,clip.id)
   v.onerror=()=>{loading=false;$('notice').hidden=false;$('notice').textContent='视频不可用，请确认文件仍在原位置且没有被覆盖'}
   let initialLoad=true
   v.onloadedmetadata=()=>{
@@ -1145,6 +1147,10 @@ function sync(){
    makeCards();render()
    if(tab==='notes')$('list').scrollTop=scroll
   }else if(clip)renderDispatch()
+  else if(started){
+   folderRows($('folderList'))
+   if(folder&&!changing&&!uploading&&!modal.open&&group(folder).length)await openFolder(folder)
+  }
  })
  return refreshQueue
 }
@@ -1153,7 +1159,7 @@ async function update(n,action){
  catch(e){say(e.message)}
 }
 $('send').onclick=async()=>{
- if(!clip||dispatching)return
+ if(!clip||dispatching||changing||loading)return
  if(loadingAudio)return say('音轨读取中，请稍候')
  if(!box.value.trim()){focusNote();return}
  if(submitting)return
@@ -1172,12 +1178,107 @@ function popup(title,html){
  progressScreen='';freeze();$('inside').innerHTML=html;$('heading').textContent=title;modal.showModal()
 }
 $('close').onclick=()=>modal.close()
+let folder='',changing=false,uploading=false,started=false
+function hasDraft(){return !!(box.value.trim()||edit||point||pick)}
+function canSwitch(){
+ if(loading||changing||uploading||submitting||dispatching)return false
+ if(hasDraft()){say('请先保存或取消当前批注，草稿仍在原处');return false}
+ return true
+}
+window.addEventListener('beforeunload',e=>{
+ if(hasDraft()||submitting||uploading){e.preventDefault();e.returnValue=true}
+})
+function folderRows(target){
+ target.replaceChildren()
+ for(const name of projects()){
+  const b=document.createElement('button')
+  b.className='folderRow'+(name===folder?' on':'')
+  b.innerHTML=ico('folder')+'<span>'+esc(name)+'</span><small>'+group(name).length+' 版</small>'
+  b.onclick=()=>{modal.close();chooseFolder(name)}
+  target.append(b)
+ }
+ if(!target.children.length)target.innerHTML='<p>还没有项目夹</p>'
+}
+function folderScreen(empty){
+ document.querySelector('.stage').hidden=empty
+ document.querySelector('.shelf').hidden=empty
+ $('emptyFolder').hidden=!empty
+ $('project').textContent=folder||'选择项目夹'
+ $('projects').title=folder?folder+' · 切换项目夹':'切换项目夹'
+}
+function emptyFolder(name){
+ buffering=false;v.pause()
+ v.onerror=v.onloadedmetadata=v.onloadeddata=null
+ clearTimeout(resumeTimer);clearStill();resetMotion();resetSound()
+ if(idx)reset()
+ v.removeAttribute('src');v.load()
+ clip=idx=activeNote=null;frame=0;shot=-1;tab='notes';openOnly=firstPlay=false
+ folder=name
+ wide(false)
+ for(const id of ['cards','list','ticks','strip','marks','waveNotes','version','title','total','shot','meta','frame','end','at','jobText','viewNew','reviewTitle'])$(id)?.replaceChildren()
+ for(const id of ['count','versions'])$(id).textContent='0'
+ for(const id of ['decision','jobOutput','notice'])if($(id))$(id).hidden=true
+ if($('export'))$('export').disabled=true
+ $('submitReview').disabled=true
+ folderScreen(true)
+ folderRows($('folderList'))
+ $('emptyTitle').textContent=name||'选择或新建项目夹'
+ $('emptyHelp').textContent=name?'还没有视频。添加第一版后，画面和批注会显示在这里。':'每集一个项目夹，分别保存剪辑版本和批注。'
+ $('firstVideo').innerHTML=ico('plus')+(name?'添加第一版视频':'新建项目夹')
+ $('firstVideo').onclick=()=>$(name?'import':'newFolder').click()
+ const url=new URL(location.href)
+ url.searchParams.delete('frame');url.searchParams.delete('player')
+ const item=data.folders.find(f=>f.name===name)
+ url.hash=item?'folder-'+item.id:''
+ history.replaceState(null,'',url)
+}
+async function openFolder(name){
+ if(name===folder&&clip)return
+ emptyFolder(name)
+ const versions=group(name)
+ const last=localStorage.getItem('folderClip:'+name)
+ const next=versions.find(c=>c.id===last)||versions[0]
+ if(next){
+  $('emptyHelp').textContent='正在打开 '+next.version+'…'
+  await switchClip(next.id)
+  if(!clip){
+   $('emptyHelp').textContent='无法读取该版本，请检查索引或选择其他项目夹。'
+   $('firstVideo').innerHTML=ico('plus')+'添加视频'
+  }
+ }
+}
+async function chooseFolder(name,preferred){
+ if(!canSwitch())return
+ changing=true
+ try{
+  const saved=await taskRequest('/folder',{name})
+  await sync()
+  changing=false
+  if(!canSwitch())return
+  if(preferred)await switchClip(preferred)
+  else await openFolder(saved.name)
+ }catch(e){say(e.message)}
+ finally{changing=false}
+}
+function createFolder(){
+ if(!canSwitch())return
+ popup('新建项目夹','<form id="createFolder"><label>项目夹名称<input id="folderName" required maxlength="120" placeholder="例如 第四集 · 初夏" autocomplete="off"></label><p>可以先建空项目夹，稍后再添加视频。同名项目夹会直接打开。</p><div class="bar"><span class="push"></span><button class="gold">创建并打开</button></div></form>')
+ $('folderName').focus()
+ $('createFolder').onsubmit=e=>{
+  e.preventDefault()
+  const name=$('folderName').value.trim()
+  if(!name)return $('folderName').focus()
+  modal.close();chooseFolder(name)
+ }
+}
+$('newFolder').onclick=createFolder
 $('projects').onclick=async()=>{
- await sync()
- popup('切换项目',projects().map(p=>'<button class="option '+(clip?.project===p?'on':'')+'"><span class="truncate">'+esc(p)+'</span><span>'+group(p).length+' 版</span></button>').join('')||'请先添加视频')
- Array.from($('inside').children).forEach((b,i)=>b.onclick=()=>{
-  modal.close();const p=projects()[i];if(p!==clip?.project)switchClip(group(p)[0].id)
- })
+ if(!canSwitch())return
+ try{await sync()}catch(e){return say(e.message)}
+ if(!canSwitch())return
+ popup('切换项目夹','<div id="folderOptions"></div><div class="bar"><button id="addFolder">'+ico('plus')+'新建项目夹</button></div>')
+ folderRows($('folderOptions'))
+ $('addFolder').onclick=()=>{modal.close();createFolder()}
 }
 $('help').onclick=()=>{
  popup('快捷键与听写',[
@@ -1195,19 +1296,24 @@ $('export').onclick=()=>{
  }
 }
 $('import').onclick=()=>{
- if(box.value.trim()||point)return say('请先提交或取消当前批注')
- popup('添加视频','<label>视频文件<input id="file" type="file" accept="video/*,.mkv,.mov,.m4v"></label><label>所属项目<select id="dest"><option value="">新建项目</option>'+projects().map(p=>'<option>'+esc(p)+'</option>').join('')+'</select></label><input id="name" placeholder="项目名称，默认使用文件名"><p id="message">将视频复制到本机「待审视频」文件夹。添加到已有项目会生成新版本，保留旧版批注。</p><div class="bar"><span class="push"></span><button class="gold" id="upload">开始添加</button></div>')
+ if(!canSwitch())return
+ popup('添加视频','<label>视频文件<input id="file" type="file" accept="video/*,.mkv,.mov,.m4v"></label><label>所属项目夹<select id="dest"><option value="">新建项目夹</option>'+projects().map(p=>'<option value="'+esc(p)+'">'+esc(p)+'</option>').join('')+'</select></label><input id="name" maxlength="120" placeholder="项目名称，默认使用文件名"><p id="message">将视频复制到本机「待审视频」文件夹。添加到已有项目会生成新版本，保留旧版批注。</p><div class="bar"><span class="push"></span><button class="gold" id="upload">开始添加</button></div>')
  $('dest').onchange=()=>$('name').hidden=!!$('dest').value
+ $('dest').value=folder
+ $('dest').onchange()
  $('upload').onclick=async()=>{
   const f=$('file').files[0]
   if(!f){$('message').textContent='请先选择视频';return}
-  $('upload').disabled=true;$('close').disabled=true;modal.oncancel=e=>e.preventDefault()
+  uploading=true;$('upload').disabled=true;$('close').disabled=true;modal.oncancel=e=>e.preventDefault()
   $('message').textContent='正在保存视频并逐帧建立索引，请稍候…'
   try{
    const d=await api('/upload',{method:'POST',body:f,headers:{'X-Frame-Board':'1','X-Filename':encodeURIComponent(f.name),'X-Project':encodeURIComponent($('dest').value||$('name').value.trim())}})
-   await sync();modal.close();await switchClip(d.id)
+   await sync()
+   const added=data.clips.find(c=>c.id===d.id)
+   modal.close();uploading=false
+   if(added)await chooseFolder(added.project,d.id)
   }catch(e){$('message').textContent=e.message}
-  finally{$('close').disabled=false;$('upload').disabled=false;modal.oncancel=null}
+  finally{uploading=false;$('close').disabled=false;$('upload').disabled=false;modal.oncancel=null}
  }
 }
 document.addEventListener('keydown',e=>{
@@ -1230,22 +1336,33 @@ document.addEventListener('keydown',e=>{
  if(key==='f')$('full').click()
  if(key==='escape'){if(leaveAudio())return;stopListening();wide(false);pick=false;drawAnchor()}
 })
+window.addEventListener('hashchange',async e=>{
+ const hash=location.hash.slice(1)
+ const direct=data.clips.find(c=>c.id===hash)
+ const name=hash?data.folders.find(f=>'folder-'+f.id===hash)?.name:data.home
+ if(!canSwitch()||modal.open||(!direct&&!name)){
+  history.replaceState(null,'',e.oldURL)
+  return
+ }
+ if(direct)await switchClip(direct.id)
+ else await openFolder(name)
+})
 async function start(){
  await sync()
- const c=data.clips.find(c=>c.id===(location.hash.slice(1)||localStorage.getItem('lastClip')))||data.clips[0]
  if(data.nativeMac){
   $('dictate').title='使用 Mac 听写'
   $('send').title='保存批注  ⌘ Return'
  }
  notificationSetting('status')
- if(c)await switchClip(c.id)
+ const hash=location.hash.slice(1)
+ const direct=data.clips.find(c=>c.id===hash)
+ const name=hash?data.folders.find(f=>'folder-'+f.id===hash)?.name:data.home
+ if(direct)await switchClip(direct.id)
  else{
-  for(const id of ['body','send','dictate','locate'])$(id).disabled=true
-  $('screen').classList.add('blank');$('notice').hidden=false
-  $('notice').innerHTML='<strong>添加第一支视频</strong>点击这里选择文件，视频和批注保存在本机'
-  $('notice').onclick=()=>{if(!clip)$('import').click()}
-  $('import').click()
+  await openFolder(name||(!hash&&projects().length===1?projects()[0]:''))
+  if(hash&&!name)say('没有找到链接中的项目夹或版本，请从列表选择')
  }
+ started=true
  subscribe()
 }
 start().catch(e=>say(e.message))

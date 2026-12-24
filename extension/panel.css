@@ -69,3 +69,9 @@ article time{white-space:normal;overflow-wrap:anywhere}
 #upgrade a{margin-right:12px}
 #upgrade p,#checkResult{font-size:12px;margin:4px 0;color:var(--sub)}
 #checkResult:empty{display:none}
+
+.folders{margin:0 0 10px;flex-wrap:wrap}
+.folders select,#folderName{min-width:80px;flex:1;font-size:12px}
+#folderName{font:inherit;cursor:text;background:#191b20;color:inherit;border:1px solid var(--line);border-radius:8px;padding:8px}
+#newFolder{color:var(--gold)}
+#welcomeTitle{overflow-wrap:anywhere;padding:0 12px}

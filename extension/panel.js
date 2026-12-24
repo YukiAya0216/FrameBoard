@@ -24,7 +24,7 @@ function store(action,key,value) {
     let request
     if (action === 'put') {
       records.put(value,key)
-      names.put({key,name:value.title,updated:Date.now()},key)
+      names.put({key,folder:value.folder||'',name:value.title,updated:Date.now()},key)
     } else if (action === 'delete') {
       names.delete(key)
       records.delete(key)
@@ -33,12 +33,54 @@ function store(action,key,value) {
     tx.onabort = () => reject(tx.error)
   })
 }
+let folder='', opening=false
+function folderNames(rows) {
+  return [...new Set(['', ...JSON.parse(localStorage.panelFolders || '[]'), ...rows.map(r=>r.folder||'')])]
+}
+function remember(name) {
+  folder=name
+  localStorage.panelFolder=name
+  if (name) {
+    const saved=JSON.parse(localStorage.panelFolders || '[]')
+    if (!saved.includes(name)) localStorage.panelFolders=JSON.stringify([...saved,name])
+  }
+  $('folders').value=name
+}
 async function library() {
   const rows = (await store('list')).sort((a,b) => b.updated-a.updated)
-  $('history').replaceChildren(new Option('选择记录',''),...rows.map(r => new Option(r.name,r.key)))
+  $('folders').replaceChildren(...folderNames(rows).map(n=>new Option(n||'默认项目夹',n)))
+  $('folders').value=folder
+  const visible = rows.filter(r=>(r.folder||'')===folder)
+  $('history').replaceChildren(new Option('选择记录',''),...visible.map(r => new Option(r.name,r.key)))
   $('history').value = project?.key || ''
-  $('library').hidden = !rows.length
-  return rows
+  $('library').hidden = !visible.length
+  return visible
+}
+async function enterFolder(name) {
+  $('folders').value=folder
+  if (!db || !canLeave()) return
+  opening=true
+  try {
+    remember(name)
+    switchProject(null)
+    const rows=await library()
+    if (rows.length) switchProject(await store('get',rows[0].key))
+  } catch { tell('项目夹读取失败，请重新打开侧栏。') }
+  finally { opening=false }
+}
+$('folders').onchange=e=>enterFolder(e.target.value)
+$('newFolder').onclick=()=>{
+  if (!canLeave()) return
+  $('folderForm').hidden=false
+  $('folderName').focus()
+}
+$('cancelFolder').onclick=()=>{ $('folderForm').hidden=true; $('folderName').value='' }
+$('folderForm').onsubmit=e=>{
+  e.preventDefault()
+  const name=$('folderName').value.trim()
+  if (!name || !canLeave()) return
+  $('cancelFolder').click()
+  enterFolder(name)
 }
 async function commit(next) {
   project = next
@@ -54,9 +96,17 @@ function clearDraft() {
   $('lock').textContent = '点击画面播放或暂停'
 }
 function canLeave() {
-  return !note.value.trim() || confirm('切换会丢弃尚未添加的批注，继续吗？')
+  if (opening || busy || $('save').disabled) return false
+  if (!note.value.trim()) return true
+  tell('请先添加或清空当前批注，草稿已保留。')
+  return false
 }
 function switchProject(next,file) {
+  if (next) remember(next.folder||'')
+  $('still').removeAttribute('src')
+  $('hint').textContent=''
+  $('title').textContent=''
+  $('count').textContent='批注 · 0'
   sound.reset(file)
   video.pause()
   video.removeAttribute('src')
@@ -102,6 +152,7 @@ function updateSelection() {
   if ($('backup').open || !rows.length) manual()
 }
 function render() {
+  $('welcomeTitle').textContent=folder||'把这一帧带进对话'
   $('welcome').hidden = !!project
   $('project').hidden = !project
   $('list').replaceChildren()
@@ -172,14 +223,21 @@ function parseReview(raw) {
       row.point = n.point
     return row
   })
-  return {key:crypto.randomUUID(),title:raw.title,desktop:true,notes}
+  const name=typeof raw.project==='string' && raw.project.length<=1024 ? raw.project.trim() : ''
+  return {key:crypto.randomUUID(),title:raw.title,folder:name||folder,desktop:true,notes}
+}
+function videoKey(name,file,signature) {
+  const identity=[file.name,file.size,file.lastModified,...signature]
+  return JSON.stringify(name?[name,identity]:identity)
 }
 async function openFile(file) {
   if (!file || !canLeave()) return
+  opening=true
   try {
     if (/\.json$/i.test(file.name)) {
       if (file.size>128*1024*1024) throw Error('审片单超过 128 MB，请分批导出。')
       const parsed = parseReview(JSON.parse(await file.text()))
+      if (note.value.trim()) return tell('请先保存草稿，再打开审片单。')
       switchProject(parsed)
       await commit(parsed)
       tell('已读取审片单，勾选要带入对话的批注。')
@@ -189,10 +247,15 @@ async function openFile(file) {
       throw Error('请选择本机视频或帧记审片单。')
     const sample = new Blob([file.slice(0,65536),file.slice(-65536)])
     const signature = new Uint8Array(await crypto.subtle.digest('SHA-256',await sample.arrayBuffer()))
-    const key = JSON.stringify([file.name,file.size,file.lastModified,...signature])
+    // The original file key still resolves pre-folder records in the default folder.
+    const key = videoKey(folder,file,signature)
     const old = db && await store('get',key)
-    switchProject(old || {key,title:file.name,notes:[]},file)
+    if (note.value.trim()) return tell('请先保存草稿，再打开视频。')
+    const next=old || {key,folder,title:file.name,notes:[]}
+    switchProject(next,file)
+    if (!old && folder) await commit(next)
   } catch (e) { tell(e instanceof SyntaxError ? '审片单格式无效。' : e.message) }
+  finally { opening=false }
 }
 $('pick').onclick = $('start').onclick = () => $('input').click()
 $('input').onchange = () => { openFile($('input').files[0]); $('input').value = '' }
@@ -200,10 +263,15 @@ document.ondragover = e => e.preventDefault()
 document.ondrop = e => { e.preventDefault(); openFile(e.dataTransfer.files[0]) }
 $('history').onchange = async e => {
   if (!e.target.value || !canLeave()) { e.target.value = project?.key || ''; return }
-  switchProject(await store('get',e.target.value))
+  opening=true
+  try {
+    const next=await store('get',e.target.value)
+    if (!note.value.trim() && (next?.folder||'')===folder) switchProject(next)
+    else e.target.value=project?.key||''
+  } finally { opening=false }
 }
 $('remove').onclick = async () => {
-  if (!confirm('清除这部影片在侧栏的全部批注和帧图？原视频与桌面版不受影响。')) return
+  if (!canLeave() || !confirm('清除这部影片在侧栏的全部批注和帧图？原视频与桌面版不受影响。')) return
   if (db) await store('delete',project.key)
   switchProject(null)
   if (db) await library()
@@ -359,11 +427,9 @@ openDB.onupgradeneeded = () => {
 }
 openDB.onsuccess = async () => {
   db = openDB.result
-  const rows = await library()
-  if (rows.length && !project) {
-    const last = await store('get',rows[0].key)
-    if (!project && last) switchProject(last)
-  }
+  if (!project && !opening) await enterFolder(localStorage.panelFolder||'')
+  else await library()
+  $('newFolder').disabled=$('folders').disabled=false
 }
 openDB.onerror = () => tell('本机记录不可用，关闭侧栏前请保存图文。')
 
@@ -379,11 +445,11 @@ async function receive(port,ack) {
   if (!res.ok) return false
   const data = await res.json()
   if (data.ready) return true
-  if (!connected || !data.review || !data.id || !db || note.value.trim()) return false
+  if (!connected || !data.review || !data.id || !db || !canLeave() || !$('folderForm').hidden) return false
   const incoming = parseReview(data.review)
   incoming.key = 'received-'+data.id
   await store('put',incoming.key,incoming)
-  if (!note.value.trim() && connected) switchProject(incoming)
+  if (connected && canLeave() && $('folderForm').hidden) switchProject(incoming)
   await library()
   tell('已收到 '+incoming.notes.length+' 条桌面批注。请勾选要带入当前对话的内容。')
   await receive(port,data.id)

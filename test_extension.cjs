@@ -54,6 +54,11 @@ test('desktop audio range survives import, keeps the start frame, and shares one
   const picture={frame:6,us:250000,text:'画面'}
   const audio={...picture,track:'audio',text:'兼容说明',comment:'检查对白',endUs:750000,endFrame:17}
   const raw={format:'frameboard/1',title:'测试',notes:[picture,audio],frames:{6:image}}
+  assert.equal(ctx.parseReview(raw).folder,'')
+  assert.equal(ctx.parseReview({...raw,project:'第二集'}).folder,'第二集')
+  const file={name:'a.mp4',size:8,lastModified:42}
+  assert.equal(ctx.videoKey('',file,[4,5]),JSON.stringify(['a.mp4',8,42,4,5]))
+  assert.notEqual(ctx.videoKey('第一集',file,[4,5]),ctx.videoKey('第二集',file,[4,5]))
   ctx.inputReview=raw
   const out=vm.runInContext('project=parseReview(inputReview); project.notes.forEach(n=>checked.add(n.id)); packet()',ctx)
   assert.equal(out.pictures.length,1)

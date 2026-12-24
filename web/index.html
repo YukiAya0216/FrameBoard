@@ -2,6 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="application-version" content="0.5.0-preview.13">
 <title>帧记 · 私人审片板</title>
 <link rel="icon" href="/logo.svg"><link rel="stylesheet" href="/style.css">
 <script defer src="/board.js"></script>
@@ -9,7 +10,8 @@
 <body>
 <header><div class="wrap bar">
 <div class="brand"><img src="/logo.svg" width="32" height="32" alt="">帧记</div><i class="sep"></i>
-<button id="projects" class="plain" aria-haspopup="dialog"><span id="project">选择项目</span><b data-icon="down"></b></button>
+<button id="projects" class="plain" aria-haspopup="dialog" title="切换项目夹"><b data-icon="folder"></b><span id="project">选择项目夹</span><b data-icon="down"></b></button>
+<button id="newFolder" class="small" aria-haspopup="dialog"><b data-icon="plus"></b>新建项目夹</button>
 <span class="push"></span><span id="local"><i></i>本机存储</span><button id="running" class="plain small" hidden></button><button id="bell" class="plain" title="任务与通知" aria-label="任务与通知"><b data-icon="bell"></b><span id="unread" hidden></span></button><button class="plain" id="help" title="快捷键与听写" aria-label="快捷键与听写"><b data-icon="keys"></b></button>
 <button id="export" class="plain" disabled>导出批注</button><button id="import"><b data-icon="plus"></b>添加视频</button>
 </div></header>
@@ -18,7 +20,15 @@
 <strong id="reviewTitle"></strong><button id="reviewDetail" class="small plain">看修改清单</button><span class="push"></span>
 <button id="revise">需要再改</button><button id="approve" class="gold">验收通过</button>
 </div>
-<div class="stage">
+<section id="emptyFolder" hidden>
+<nav aria-label="项目夹"><h2>项目夹</h2><div id="folderList"></div></nav>
+<div class="startFolder">
+<b data-icon="folder"></b><h1 id="emptyTitle"></h1>
+<p id="emptyHelp"></p>
+<button class="gold" id="firstVideo"></button>
+</div>
+</section>
+<div class="stage" hidden>
 <section class="player">
 <div class="screen" id="screen">
 <video id="video" preload="auto" playsinline></video>
@@ -82,7 +92,7 @@
 </div>
 </aside>
 </div>
-<section class="shelf"><div class="bar">
+<section class="shelf" hidden><div class="bar">
 <h2>剪辑版本</h2><span id="versions"></span><span class="push"></span><button class="arrow" id="back" aria-label="向左滚动"><b data-icon="left"></b></button><button class="arrow" id="forward" aria-label="向右滚动"><b data-icon="right"></b></button>
 </div><div id="cards"></div></section>
 </main>

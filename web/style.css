@@ -214,12 +214,6 @@ body.wide .stage{grid-template-columns:1fr}
 #inside input[type=checkbox]{width:auto;vertical-align:middle;margin:0 6px 2px 0;accent-color:var(--gold)}
 #inside a{color:var(--gold)}
 #export{color:var(--gold);font-size:13px}
-#screen.blank{display:grid;place-items:center}
-#screen.blank video{visibility:hidden}
-#screen.blank #notice{cursor:pointer;text-align:center}
-#screen.blank #tag,.blank #hint{display:none}
-#screen.blank #notice strong{display:block;font-size:18px;margin-bottom:6px;color:var(--gold)}
-#screen.blank #notice{background:none;box-shadow:none;color:var(--soft);width:80%;line-height:1.9}
 
 #inside .route{width:100%;display:block;text-align:left;white-space:normal;padding:15px;margin:10px 0}
 .route strong{font-size:15px;color:var(--gold)}
@@ -264,3 +258,21 @@ body.wide .stage{grid-template-columns:1fr}
 #composer.soundMode #send{color:#0b2624;background:#86e5d6;border-color:transparent}
 #clearAudio{color:var(--gold);padding-inline:6px}
 @media(max-width:1140px){#soundTime{order:5;flex-basis:100%}}
+
+#projects b:first-child svg,.startFolder>b svg,#newFolder{color:var(--gold)}
+#newFolder{padding:6px 10px;background:#ffc3660b;border-color:#ffc36636}
+#newFolder:hover,.folderRow:hover{background:#ffc36615}
+#emptyFolder{display:grid;grid-template-columns:minmax(250px,28%) minmax(0,1fr);margin-top:24px;min-height:clamp(410px,68vh,780px);border:1px solid var(--line);border-radius:16px;overflow:hidden;background:#16171b}
+#emptyFolder nav{padding:24px 14px;background:var(--card);border-right:1px solid var(--line)}
+#emptyFolder h2{margin:0 10px 16px;font-size:14px;color:var(--soft)}
+.startFolder{align-self:center;text-align:center;padding:36px;overflow-wrap:anywhere}
+.startFolder>b svg{width:50px;height:50px;stroke-width:1.25}
+.startFolder h1{font-size:clamp(19px,1.8vw,27px);margin:18px 0 10px}
+.startFolder p,#folderList p{color:var(--soft);font-size:14px;margin:0 0 26px}
+.startFolder button{padding:10px 18px;font-size:14px}
+.folderRow{display:flex;width:100%;gap:10px;text-align:left;justify-content:flex-start;border:0;background:transparent;padding:12px 10px;white-space:normal;overflow-wrap:anywhere;margin:3px 0}
+.folderRow.on{background:#ffc36615}
+.folderRow small{margin-left:auto;white-space:nowrap;color:var(--soft)}
+#inside .folderRow{font-size:14px}
+#folderName:focus{border-color:var(--gold)}
+@media(max-width:780px){#emptyFolder{grid-template-columns:1fr}.startFolder{grid-row:1}header .bar{flex-wrap:wrap;height:auto;gap:6px;padding:10px 0}#projects{max-width:55%}}

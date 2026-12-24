@@ -87,12 +87,24 @@ def test():
 
             assert api('/state')['clips'] == []
             assert b'board.js' in request('/')
+            for bad in ['', '  ', 'a\nb', 'a'*121, None]:
+                try:
+                    api('/folder',dict(name=bad))
+                    raise AssertionError('Invalid folder accepted')
+                except urllib.error.HTTPError as exc:
+                    assert exc.code==400
+            folder=api('/folder',dict(name=' 第二集 '))
+            assert api('/folder',dict(name='第二集'))==folder
+            empty=api('/state')
+            assert empty['folders']==[folder] and empty['home']=='第二集' and empty['clips']==[]
+            assert not media.LIB.exists()
+
             try:
                 api('/submit',{},Origin='https://example.invalid')
                 raise AssertionError('Unexpected origin accepted')
             except urllib.error.HTTPError as exc:
                 assert exc.code == 403
-            cid = api('/upload',sample.read_bytes(),**{'X-Filename':urllib.parse.quote(sample.name)})['id']
+            cid = api('/upload',sample.read_bytes(),**{'X-Filename':urllib.parse.quote(sample.name),'X-Project':urllib.parse.quote('第二集')})['id']
             clip = media.getclip(cid)
             assert clip['version']=='V1' and clip['count']==48
             assert request('/movie/'+cid,Range='bytes=10-20')==sample.read_bytes()[10:21]
@@ -141,6 +153,15 @@ def test():
                     assert '降低亮度' in z.read('notes.txt').decode('utf-8-sig')
             bundle = api('/export/'+cid+'.frameboard.json')
             assert bundle['format']=='frameboard/1' and len(bundle['notes'])==1
+            assert bundle['project']==clip['project']=='第二集'
+            # One source path can be shared without moving or reassigning its notes.
+            original=media.LIB.read_bytes()
+            api('/folder',dict(name='第三集'))
+            assert original==media.LIB.read_bytes() and api('/state')['notes']==[note]
+            other=media.add(clip['path'],'第三集')
+            assert other['id']!=cid and other['version']=='V1'
+            assert media.add(clip['path'],'第二集')['id']==cid
+            assert api('/state')['notes']==[note]
             entry=bundle['notes'][0]
             assert entry['frame']==36 and entry['us']==1500000 and entry['point']==[.2,.5]
             assert entry['text']=='降低亮度' and set(bundle['frames'])=={'36'}
