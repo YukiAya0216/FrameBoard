@@ -51,7 +51,7 @@
   <button id="listen" class="small plain" title="单独试听，画面停在原处">单听</button>
   <button id="repeatAudio" class="small plain" aria-pressed="false" title="循环试听">循环</button>
   <span id="soundTime" class="mono"></span><span class="push"></span>
-  <button id="selectShot" class="small plain">本镜头</button><button id="clearAudio" class="small plain" hidden>清除</button>
+  <button id="selectShot" class="small plain">本镜头</button><button id="clearAudio" class="small plain" title="切回画面批注，保留已输入的文字（Esc）" hidden>返回画面</button>
   <button id="audioNote" class="small">音频批注</button>
  </div>
  <audio id="audition" preload="none"></audio>
@@ -64,6 +64,10 @@
 <span class="push"></span><button id="filter" class="plain small" title="只看待处理" aria-label="只看待处理"><b data-icon="filter"></b></button></div>
 <div id="list"></div>
 <div id="composer">
+<div class="noteModes" role="group" aria-label="批注类型">
+<button type="button" id="pictureMode" aria-pressed="true" title="切回画面批注（Esc）"><b data-icon="film"></b>画面批注</button>
+<button type="button" id="soundMode" aria-pressed="false" title="在当前帧写音频批注"><b data-icon="sound"></b>音频批注</button>
+</div>
 <div class="anchor"><b data-icon="clock"></b><span class="mono" id="at"></span><span id="locked"></span><span class="push"></span>
 <button class="plain small" id="locate" title="在画面中标记一个位置"><b data-icon="pin"></b><span>标位置</span></button></div>
 <textarea rows="3" id="body" maxlength="6000" placeholder="写下这帧需要修改的地方…" aria-label="批注内容"></textarea>

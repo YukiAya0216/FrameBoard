@@ -254,3 +254,13 @@ body.wide .stage{grid-template-columns:1fr}
 .wide .player:has(#soundTrack:not([hidden])) video{height:calc(100vh - 335px)}
 @media(max-width:1140px){#soundTrack{margin-inline:15px}#soundTools{gap:3px}}
 @media(max-width:960px){.foot #meta{display:none}#soundTime{order:5;flex-basis:100%}}
+.noteModes{display:flex;gap:3px;background:#15171a;padding:3px;border-radius:8px;margin:1px 0 8px}
+.noteModes button{flex:1;padding:5px 2px;gap:5px;border:0;font-size:12px;border-radius:6px;color:#b9bcc5;background:none}
+.noteModes button:hover{background:#292c33;color:white}
+.noteModes svg{width:15px;height:15px}
+#pictureMode[aria-pressed=true]{background:#493a26;color:#ffca78}
+#soundMode[aria-pressed=true]{background:#173e3b;color:#92f4e3}
+#composer.soundMode{border-color:#428a80}
+#composer.soundMode #send{color:#0b2624;background:#86e5d6;border-color:transparent}
+#clearAudio{color:var(--gold);padding-inline:6px}
+@media(max-width:1140px){#soundTime{order:5;flex-basis:100%}}
