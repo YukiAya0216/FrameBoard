@@ -175,6 +175,26 @@ def test():
             bundle = api('/export/'+cid+'.frameboard.json')
             assert bundle['format']=='frameboard/1' and len(bundle['notes'])==1
             assert bundle['project']==clip['project']=='第二集'
+            # Stale dialogs must not dismiss a later removal or a restored clip.
+            saved=media.DB.read_bytes()
+            api('/clip',dict(id=cid,action='trash'))
+            hidden=api('/state')
+            assert hidden['clips']==[] and hidden['folders']==[folder]
+            first=hidden['removedClips'][0]
+            assert first['id']==cid and 'path' not in first
+            stale={'entries':{cid:first['removedAt']}}
+            api('/clip',dict(id=cid,action='restore'))
+            assert not api('/clip/clear',stale)['cleared']
+            time.sleep(.01)
+            api('/clip',dict(id=cid,action='trash'))
+            assert not api('/clip/clear',stale)['cleared']
+            second=api('/state')['removedClips'][0]
+            assert api('/clip/clear',{'entries':{cid:second['removedAt']}})['cleared']==1
+            assert api('/state')['removedClips'][0]['dismissed']
+            assert request('/movie/'+cid,Range='bytes=0-0')==sample.read_bytes()[:1]
+            assert api('/export/'+cid+'.frameboard.json')==bundle
+            assert media.add(clip['path'],'第二集')['id']==cid
+            assert api('/state')['removedClips']==[] and media.DB.read_bytes()==saved
             # One source path can be shared without moving or reassigning its notes.
             original=media.LIB.read_bytes()
             # Recovery uses only the folder index, including for a project with notes.

@@ -107,3 +107,10 @@ article{border-color:var(--line);grid-template-columns:auto 65px minmax(0,1fr) a
 #themeBox button{cursor:pointer}
 #themeBox .palette button{flex:none}
 #themeBox .setting.tight label{color:var(--text)}
+
+#removeVideo{margin:0;border-radius:50%;font-size:19px;line-height:1;padding:5px 8px}
+#remove{margin-left:auto;flex:none}
+#removeVideo:hover,#recent #clearClips:hover,#recent .recentClip button:last-child:hover{color:var(--warn)}
+#recent .recentClip{gap:3px;padding:6px 0 6px 8px;border-bottom:1px solid var(--line)}
+#recent .recentClip span{flex:1;min-width:0;overflow-wrap:anywhere;font-size:12px}
+#recent .recentClip button{flex:none;padding:6px}

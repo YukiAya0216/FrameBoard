@@ -368,7 +368,8 @@ body:not(.wide) video{height:clamp(216px,min(100dvh - 400px,42vw),920px)}
 #cards{gap:12px;padding-bottom:8px;scrollbar-width:thin;overflow-y:hidden}
 #cards::-webkit-scrollbar{display:block;height:5px}
 #cards::-webkit-scrollbar-thumb{background:var(--line);border-radius:4px}
-#cards .card{flex:0 0 clamp(124px,calc((100% - 48px)/5),194px);border:0;min-width:0;background:transparent;box-shadow:none;border-radius:8px}
+#cards .versionCard{position:relative;flex:0 0 clamp(124px,calc((100% - 48px)/5),194px);min-width:0;scroll-snap-align:start}
+#cards .card{width:100%;scroll-snap-align:none;border:0;min-width:0;background:transparent;box-shadow:none;border-radius:8px}
 .thumb{border-radius:8px;aspect-ratio:1.8}
 .card.selected .thumb:after{content:"";position:absolute;inset:0;border:2px solid var(--brand);border-radius:8px}
 .thumb .badge,.thumb small{padding:0 5px;font-size:11px;line-height:18px;left:6px;top:6px}
@@ -478,3 +479,20 @@ body.noNotes .stage{grid-template-columns:minmax(0,1fr)}
  #running{max-width:70px}
 }
 @media(max-width:359px){#projects{max-width:54px}header .bar{padding-inline:6px;gap:2px}}
+
+.removeClip{position:absolute;top:5px;right:5px;border:none;width:23px;height:23px;border-radius:50%;padding:0;background:#171719cf;color:white;box-shadow:0 1px 3px #0003}
+.removeClip svg{width:15px;height:15px}
+.removeClip:hover,.removeClip:focus-visible{background:#be3434;color:white}
+@media(hover:hover){.versionCard:not(:hover,:focus-within) .card:not(.selected)+.removeClip{visibility:hidden}}
+#inside label[for=file]{margin-bottom:7px}
+.fileChoice,.recentHead,.recentClip{display:flex;align-items:center;gap:6px}
+.fileChoice{margin-bottom:16px}
+.fileChoice #file{margin:0;min-width:0;flex:1}
+#clearFile{border-radius:50%}
+.recentHead{padding-block:7px}
+.recentClip{border-bottom:1px solid var(--line);padding-block:10px}
+.recentClip img{width:60px;aspect-ratio:1.8;object-fit:cover;border-radius:5px}
+.recentClip span{flex:1;font-size:13px}
+.recentClip small{display:block;color:var(--soft);margin-top:2px}
+#modal #inside :is(#clearClips,.dismiss):hover{color:var(--warn)}
+#modal #inside .recover{color:var(--accent)}

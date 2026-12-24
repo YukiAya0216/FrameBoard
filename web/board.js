@@ -48,6 +48,7 @@ function versionOrder(a,b){
  if(x&&y&&x[1]===y[1]&&a.version.length!==b.version.length)return a.version.length-b.version.length
  return b.version.localeCompare(a.version,'zh',{numeric:true})||b.added-a.added
 }
+const findClip=id=>data.clips.find(c=>c.id===id)||data.removedClips?.find(c=>c.id===id)
 const group=project=>data.clips.filter(c=>c.project===project).sort(versionOrder)
 function find(arr,value,fn=x=>x){
  let l=0,r=arr.length
@@ -744,14 +745,20 @@ function makeTimeline(){
 function makeCards(reveal=false){
  const list=group(clip.project)
  $('versions').textContent=list.length
+ $('restoreCurrent').hidden=!clip.removedAt
+ $('restoreCurrent').onclick=()=>moveClip(clip,'restore')
+ $('version').textContent=clip.version+(clip.removedAt?' · 已移除':'')
  $('ver').title=clip.version+' · '+clip.title+' · 选择剪辑版本'
  const rail=$('cards'),left=rail.scrollLeft
- rail.innerHTML=list.map(c=>'<button class="card '+(c.id===clip.id?'selected':'')+'" data-id="'+c.id+'" title="'+esc(c.title)+'"><span class="thumb"><img src="/cover/'+c.id+'" alt=""><span class="badge">'+esc(c.version)+'</span><small>'+stamp(c.end,false)+'</small></span><span class="caption"><span class="truncate">'+esc(c.title.replace(/^(?:第[^·]{1,12}集成片\s*·\s*)?V\d+\s+/i,'')||c.title)+'</span>'+ico('bubble')+'<small>'+data.notes.filter(n=>n.clip===c.id).length+'</small></span></button>').join('')
- rail.querySelectorAll('button').forEach(b=>b.onclick=()=>switchClip(b.dataset.id))
+ rail.innerHTML=list.map(c=>'<div class="versionCard"><button class="card '+(c.id===clip.id?'selected':'')+'" data-id="'+c.id+'" title="'+esc(c.title)+'"><span class="thumb"><img src="/cover/'+c.id+'" alt=""><span class="badge">'+esc(c.version)+'</span><small>'+stamp(c.end,false)+'</small></span><span class="caption"><span class="truncate">'+esc(c.title.replace(/^(?:第[^·]{1,12}集成片\s*·\s*)?V\d+\s+/i,'')||c.title)+'</span>'+ico('bubble')+'<small>'+data.notes.filter(n=>n.clip===c.id).length+'</small></span></button><button class="removeClip" title="移除此版本" aria-label="移除 '+esc(c.version+' '+c.title)+'">'+ico('close')+'</button></div>').join('')
+ rail.querySelectorAll('.card').forEach((b,i)=>{
+  b.onclick=()=>switchClip(b.dataset.id)
+  b.nextElementSibling.onclick=()=>confirmRemoval(list[i])
+ })
  rail.scrollLeft=left
  if(reveal){
   const sel=rail.querySelector('.selected')
-  if(sel)rail.scrollLeft=sel.offsetLeft-rail.firstChild.offsetLeft-rail.clientWidth/2+sel.clientWidth/2
+  if(sel)rail.scrollLeft=sel.parentElement.offsetLeft-rail.firstChild.offsetLeft-rail.clientWidth/2+sel.clientWidth/2
  }
  arrows()
 }
@@ -762,7 +769,7 @@ for(const [id,dir] of [['back',-1],['forward',1]])$(id).onclick=()=>$('cards').s
 async function switchClip(id){
  if(!id||id===clip?.id||!canSwitch())return
  closeDrawer()
- const next=data.clips.find(c=>c.id===id)
+ const next=findClip(id)
  if(!next)return
  stopListening()
  cancelRecovery();v.onerror=v.onloadeddata=v.oncanplay=null
@@ -878,7 +885,7 @@ function reviewLabel(j){
 }
 const stage=j=>reviewLabel(j)||stageNames[j.phase]||phases[j.state]
 const liveJobs=()=>Object.values(data.jobs||{}).sort((a,b)=>b.updated.localeCompare(a.updated))
-const jobClip=j=>data.clips.find(c=>c.id===j.clip)
+const jobClip=j=>findClip(j.clip)
 const jobTitle=j=>{const c=jobClip(j);return c?c.project+' · '+c.version:'剪辑任务'}
 const shortTime=s=>s?.slice(11,19)||''
 let stream,live=false,progressScreen='',notifier='',seen=new Set(),initial=true
@@ -1235,6 +1242,7 @@ function sync(){
   observeJobs()
   if(clip&&visual){
    const scroll=$('list').scrollTop
+   clip=findClip(clip.id)||clip
    makeCards();render()
    if(tab==='notes')$('list').scrollTop=scroll
   }else if(clip)renderDispatch()
@@ -1324,8 +1332,8 @@ function emptyFolder(name){
  url.hash=item?'folder-'+item.id:''
  history.replaceState(null,'',url)
 }
-async function openFolder(name){
- if(name===folder&&clip)return
+async function openFolder(name,force=false){
+ if(!force&&name===folder&&clip)return
  emptyFolder(name)
  const versions=group(name)
  const last=localStorage.getItem('folderClip:'+name)
@@ -1391,7 +1399,17 @@ $('export').onclick=()=>{
 }
 $('import').onclick=()=>{
  if(!canSwitch())return
- popup('添加视频','<label>视频文件<input id="file" type="file" accept="video/*,.mkv,.mov,.m4v"></label><label>所属项目夹<select id="dest"><option value="">新建项目夹</option>'+projects().map(p=>'<option value="'+esc(p)+'">'+esc(p)+'</option>').join('')+'</select></label><input id="name" maxlength="120" placeholder="项目名称，默认使用文件名"><p id="message">将视频复制到本机「待审视频」文件夹。添加到已有项目会生成新版本，保留旧版批注。</p><div class="bar"><span class="push"></span><button class="gold" id="upload">开始添加</button></div>')
+ popup('添加视频','<label for="file">视频文件</label><div class="fileChoice"><input id="file" type="file" accept="video/*,.mkv,.mov,.m4v"><button id="clearFile" class="plain" title="清除已选视频" aria-label="清除已选视频" hidden>'+ico('close')+'</button></div><label>所属项目夹<select id="dest"><option value="">新建项目夹</option>'+projects().map(p=>'<option value="'+esc(p)+'">'+esc(p)+'</option>').join('')+'</select></label><input id="name" maxlength="120" placeholder="项目名称，默认使用文件名"><p id="message">将视频复制到本机「待审视频」文件夹。添加到已有项目会生成新版本，保留旧版批注。</p><div class="bar"><span class="push"></span><button class="gold" id="upload">开始添加</button></div>')
+ const file=$('file'),hint=$('message').textContent
+ file.onchange=()=>{
+  $('clearFile').hidden=!file.files.length
+  $('message').textContent=hint
+ }
+ $('clearFile').onclick=()=>{file.value='';file.onchange();file.focus()}
+ function lockUpload(lock){
+  for(const id of ['file','clearFile','upload','close','dest','name'])$(id).disabled=lock
+  modal.oncancel=lock?e=>e.preventDefault():null
+ }
  $('dest').onchange=()=>$('name').hidden=!!$('dest').value
  if(folder&&!projects().includes(folder))$('dest').add(new Option(folder+'（添加后恢复）',folder))
  $('dest').value=folder
@@ -1399,7 +1417,7 @@ $('import').onclick=()=>{
  $('upload').onclick=async()=>{
   const f=$('file').files[0]
   if(!f){$('message').textContent='请先选择视频';return}
-  uploading=true;$('upload').disabled=true;$('close').disabled=true;modal.oncancel=e=>e.preventDefault()
+  uploading=true;lockUpload(true)
   $('message').textContent='正在保存视频并逐帧建立索引，请稍候…'
   try{
    const d=await api('/upload',{method:'POST',body:f,headers:{'X-Frame-Board':'1','X-Filename':encodeURIComponent(f.name),'X-Project':encodeURIComponent($('dest').value||$('name').value.trim())}})
@@ -1408,7 +1426,7 @@ $('import').onclick=()=>{
    modal.close();uploading=false
    if(added)await chooseFolder(added.project,d.id)
   }catch(e){$('message').textContent=e.message}
-  finally{uploading=false;$('close').disabled=false;$('upload').disabled=false;modal.oncancel=null}
+  finally{uploading=false;lockUpload(false)}
  }
 }
 document.addEventListener('keydown',e=>{
@@ -1433,7 +1451,7 @@ document.addEventListener('keydown',e=>{
 })
 window.addEventListener('hashchange',async e=>{
  const hash=location.hash.slice(1)
- const direct=data.clips.find(c=>c.id===hash)
+ const direct=findClip(hash)
  const name=hash?allFolders().find(f=>'folder-'+f.id===hash)?.name:data.home
  if(!canSwitch()||modal.open||(!direct&&!name)){
   history.replaceState(null,'',e.oldURL)
@@ -1450,7 +1468,7 @@ async function start(){
  }
  notificationSetting('status')
  const hash=location.hash.slice(1)
- const direct=data.clips.find(c=>c.id===hash)
+ const direct=findClip(hash)
  const name=hash?allFolders().find(f=>'folder-'+f.id===hash)?.name:data.home
  if(direct)await switchClip(direct.id)
  else{

@@ -25,6 +25,27 @@ function store(action,key,value) {
     if (action === 'put') {
       records.put(value,key)
       names.put({key,folder:value.folder||'',name:value.title,updated:Date.now()},key)
+    } else if (action === 'reopen') {
+      names.put({key,folder:value.folder||'',name:value.title,updated:Date.now()},key)
+    } else if (action === 'archive') {
+      // An unannotated file in the default folder might not have a record yet.
+      const lookup=records.getKey(key)
+      lookup.onsuccess=()=>{ if (lookup.result===undefined) records.add(value,key) }
+      names.put({key,folder:value.folder||'',name:value.title,updated:Date.now(),removedAt:crypto.randomUUID()},key)
+    } else if (action === 'restore' || action === 'dismiss') {
+      // Update the history index only. Reopening the original can always recover its notes.
+      for (const item of value) {
+        const lookup=names.get(item.key)
+        lookup.onsuccess=()=>{
+          const row=lookup.result
+          if (!row?.removedAt || row.removedAt!==item.removedAt) return
+          if (action==='dismiss') names.delete(item.key)
+          else {
+            delete row.removedAt
+            names.put(row,item.key)
+          }
+        }
+      }
     } else if (action === 'delete') {
       names.delete(key)
       records.delete(key)
@@ -52,7 +73,7 @@ async function library() {
   const rows = (await store('list')).sort((a,b) => b.updated-a.updated)
   $('folders').replaceChildren(...folderNames(rows).map(n=>new Option(n||'默认项目夹',n)))
   $('folders').value=folder
-  const visible = rows.filter(r=>(r.folder||'')===folder)
+  const visible = rows.filter(r=>!r.removedAt && (r.folder||'')===folder)
   $('history').replaceChildren(new Option('选择记录',''),...visible.map(r => new Option(r.name,r.key)))
   $('history').value = project?.key || ''
   $('library').hidden = !visible.length
@@ -165,6 +186,7 @@ function render() {
   $('project').hidden = !project
   $('list').replaceChildren()
   if (project) {
+    $('removeVideo').hidden=!!project.desktop
     $('title').textContent = project.title
     $('count').textContent = '批注 · ' + project.notes.length
     $('all').disabled = !project.notes.length
@@ -261,7 +283,10 @@ async function openFile(file) {
     if (note.value.trim()) return tell('请先保存草稿，再打开视频。')
     const next=old || {key,folder,title:file.name,notes:[]}
     switchProject(next,file)
-    if (!old && folder) await commit(next)
+    if (old) {
+      await store('reopen',key,next)
+      await library()
+    } else if (folder) await commit(next)
   } catch (e) { tell(e instanceof SyntaxError ? '审片单格式无效。' : e.message) }
   finally { opening=false }
 }
@@ -277,6 +302,19 @@ $('history').onchange = async e => {
     if (!note.value.trim() && (next?.folder||'')===folder) switchProject(next)
     else e.target.value=project?.key||''
   } finally { opening=false }
+}
+$('removeVideo').onclick=async()=>{
+  if (!project || project.desktop || !canLeave()) return
+  if (!db) return tell('本机记录不可用，请先保存批注。')
+  if (!confirm('将「'+project.title+'」移到最近删除？保留原片和批注。')) return
+  opening=true
+  try {
+    await store('archive',project.key,project)
+    switchProject(null)
+    await library()
+    tell('已移至「项目夹 → 最近删除」')
+  } catch { tell('无法更新夹内记录，请重试。') }
+  finally { opening=false }
 }
 $('remove').onclick = async () => {
   if (!canLeave() || !confirm('清除这部影片在侧栏的全部批注和帧图？原视频与桌面版不受影响。')) return
@@ -530,7 +568,7 @@ $('closeBrowser').onclick=()=>$('browser').close()
 $('browser').onkeydown=e=>e.stopPropagation()
 $('browse').onclick=async()=>{
   if (!db || !canLeave()) return
-  const rows=(await store('list')).sort((a,b)=>b.updated-a.updated)
+  let rows=await store('list')
   const dialog=$('browser'), input=$('query')
   const display=n=>n||'默认项目夹'
   function open(name,key) {
@@ -548,12 +586,22 @@ $('browse').onclick=async()=>{
     refresh()
     await library()
   }
+  async function moveVideos(items,action) {
+    if (action==='dismiss' && !confirm('清除 '+items.length+' 条视频记录？此处将无法恢复。原片和批注保留，重新选择原视频可找回批注。')) return
+    try {
+      await store(action,null,items)
+      rows=await store('list')
+      refresh()
+      await library()
+    } catch { tell('无法更新记录，请重试。') }
+  }
   function refresh() {
+    rows.sort((a,b)=>b.updated-a.updated)
     const q=input.value.trim().toLowerCase(), list=$('matches'), recent=$('recent')
     list.replaceChildren()
     recent.replaceChildren()
     for (const name of folderNames(rows)) {
-      const entries=rows.filter(r=>(r.folder||'')===name)
+      const entries=rows.filter(r=>!r.removedAt && (r.folder||'')===name)
       const hits=entries.filter(r=>r.name.toLowerCase().includes(q))
       if (!display(name).toLowerCase().includes(q) && !hits.length) continue
       const row=element('div'), pick=element('button',display(name)+' · '+entries.length)
@@ -577,7 +625,22 @@ $('browse').onclick=async()=>{
       }
     }
     if (!list.children.length) list.textContent='没有匹配的记录'
-    if (discarded().length) recent.append(element('strong','最近删除'))
+    const removed=rows.filter(r=>r.removedAt)
+    if (removed.length || discarded().length) recent.append(element('strong','最近删除'))
+    if (removed.length) {
+      const clear=element('button','清空视频记录')
+      clear.id='clearClips'
+      clear.onclick=()=>moveVideos(removed,'dismiss')
+      recent.append(clear)
+      for (const item of removed) {
+        const row=element('div'), restore=element('button','恢复'), dismiss=element('button','清除')
+        row.className='row recentClip'
+        restore.onclick=()=>moveVideos([item],'restore')
+        dismiss.onclick=()=>moveVideos([item],'dismiss')
+        row.append(element('span',display(item.folder)+' · '+item.name),restore,dismiss)
+        recent.append(row)
+      }
+    }
     for (const name of discarded()) {
       const b=element('button','恢复 · '+name)
       b.onclick=async()=>{

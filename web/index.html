@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="application-version" content="0.6.0-preview.15">
+<meta name="application-version" content="0.6.1-preview.16">
 <title>帧记 · 私人审片板</title>
 <link rel="icon" href="/logo.svg"><link rel="stylesheet" href="/style.css">
 <link rel="stylesheet" href="/appearance.css">
@@ -81,7 +81,7 @@
 </div>
 <div class="foot"><button id="where" class="plain" title="查看镜头目录"><b data-icon="film"></b><span id="shot"></span><b data-icon="right"></b></button><span class="push"></span><button id="trackToggle" class="small plain" aria-expanded="false" aria-controls="soundTrack" title="展开音频波形，单听和批注"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M2 8v4m4-8v12m4-15v18m4-13v8m4-6v4"/></svg>音轨</button><button id="compat" class="small plain" aria-pressed="false" title="播放黑屏时可切换为本机逐帧解码">兼容播放</button><span id="meta"></span></div>
 <section class="shelf" hidden><div class="bar">
-<h2>剪辑版本</h2><span id="versions"></span><span class="push"></span><button class="plain small" id="allVersions">全部版本<b data-icon="down"></b></button><button class="arrow" id="back" aria-label="向左滚动"><b data-icon="left"></b></button><button class="arrow" id="forward" aria-label="向右滚动"><b data-icon="right"></b></button>
+<h2>剪辑版本</h2><span id="versions"></span><button id="restoreCurrent" class="small plain" hidden>恢复此版本</button><span class="push"></span><button class="plain small" id="allVersions">全部版本<b data-icon="down"></b></button><button class="arrow" id="back" aria-label="向左滚动"><b data-icon="left"></b></button><button class="arrow" id="forward" aria-label="向右滚动"><b data-icon="right"></b></button>
 </div><div id="cards"></div></section>
 </section>
 <aside>

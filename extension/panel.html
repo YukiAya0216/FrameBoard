@@ -29,7 +29,7 @@
   <button class="gold" id="start">选择视频或审片单</button>
 </section>
 <div id="project" hidden>
-  <div class="row"><strong id="title"></strong><button id="remove" class="lite">清除此片</button></div>
+  <div class="row"><strong id="title"></strong><button id="remove" class="lite">清除此片</button><button id="removeVideo" class="lite" aria-label="移除视频" title="移到最近删除">×</button></div>
   <section id="player" hidden>
     <video id="movie" playsinline preload="auto"></video>
     <button id="retryMovie" hidden>重新读取视频</button>
@@ -68,7 +68,7 @@
 <p>每集可先建项目夹，再打开视频。旧版记录在默认项目夹，带项目名的桌面审片单会进入同名项目夹。</p>
 <p>连接桌面版只访问本机帧记。桌面版点击「提交批注 → ChatGPT 网页侧栏」后，这里会直接收到批注和画面，无需导出。关掉侧栏即可暂停接收。</p>
 <p>在 chatgpt.com 点浏览器工具栏里的帧记图标。视频在本机播放，按实际帧率选择步长。−1 和 +1 按时间步进，变帧率视频建议由桌面版精确取帧。</p>
-<p>批注和帧图保存在此浏览器内。重开后可查看记录，继续播放请重新选择原视频。清除此片会删除侧栏记录，原视频和桌面批注保留。</p>
+<p>批注和帧图保存在此浏览器内。重开后可查看记录，继续播放请重新选择原视频。点 × 将视频移到「项目夹 → 最近删除」。清除最近删除记录后，可重新选择原视频找回保存的批注。「清除此片」会删除侧栏记录，原视频和桌面批注保留。</p>
 <p>点击「放入当前对话」时，所选帧图会上传到当前 ChatGPT 网页，文字填入草稿。请核对附件和对话后自己发送。不会传入整段视频、路径或其他聊天内容。</p>
 </details>
 </main>

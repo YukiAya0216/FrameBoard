@@ -2,7 +2,7 @@
 import dispatch, io, zipfile
 import threading, hashlib
 import argparse, datetime, http.server, re, socket, urllib.parse, traceback
-from media import (waveform, motion_sheet, decode_frame, BASE, DB, LIB, DATA, FRAMES, CACHE, INBOX, add, getclip, index,
+from media import (waveform, motion_sheet, decode_frame, BASE, DB, LIB, DATA, FRAMES, CACHE, INBOX, add, getclip, index, restore_clip,
                    playable, capture, stamp, read, write, lock, Path, time, json, uuid, os)
 
 FOLDERS=DATA/'项目夹.json'
@@ -48,10 +48,47 @@ def now():return datetime.datetime.now().astimezone().isoformat(timespec='millis
 def state():
     with lock('notes'):
         return snapshot(dispatch.jobs())
+def clear_recent(entries):
+    # Only dismiss removals actually shown in the confirmation. A concurrent
+    # restore, or a later removal of the same ID, must survive a stale dialog.
+    if not isinstance(entries,dict) or not entries:raise ValueError('请选择要清除的记录')
+    with lock('library'):
+        clips=read(LIB,[])
+        changed=0
+        for c in clips:
+            if c.get('removedAt') and not c.get('dismissed') and entries.get(c['id'])==c['removedAt']:
+                c['dismissed']=True
+                changed+=1
+        if changed:write(LIB,clips)
+        return {'cleared':changed}
+
+def move_clip(uid,action):
+    if action not in ('trash','restore'):raise ValueError('请选择移除或恢复')
+    with lock('library'),lock('notes'):
+        clips=read(LIB,[])
+        c=next((x for x in clips if x['id']==uid),None)
+        if not c:raise ValueError('找不到这个版本')
+        if action=='trash':
+            if c.get('removedAt'):raise ValueError('此版本已移除')
+            if read(dispatch.TABLE,{}).get(uid,{}).get('state') in dispatch.ACTIVE:
+                raise ValueError('此版本正在处理，请等任务结束后再移除')
+            c['removedAt']=time.time()
+        else:
+            if not c.get('removedAt'):raise ValueError('此版本已恢复')
+            restore_clip(clips,c)
+        write(LIB,clips)
+        return {'id':uid}
+
 def snapshot(jobs):
     clips=read(LIB,[])
-    return {**folders(clips), 'nativeMac':os.environ.get('FRAME_MAC')=='1','jobs':{k:{a:b for a,b in j.items() if a!='pid'} for k,j in jobs.items()}, 'clips':[{k:c[k] for k in ('id','project','version','title','fps','width','height','end','count','shotCount','kind','start','added')}
-                     for c in clips],
+    def summary(c):
+        row={k:c[k] for k in ('id','project','version','title','fps','width','height','end','count','shotCount','kind','start','added')}
+        if c.get('removedAt'):row['removedAt']=c['removedAt']
+        if c.get('dismissed'):row['dismissed']=True
+        row['version']=c.get('recovery',c['version'])
+        return row
+    return {**folders(clips), 'nativeMac':os.environ.get('FRAME_MAC')=='1','jobs':{k:{a:b for a,b in j.items() if a!='pid'} for k,j in jobs.items()}, 'clips':[summary(c) for c in clips if not c.get('removedAt')],
+             'removedClips':[summary(c) for c in clips if c.get('removedAt')],
              'notes':[{k:v for k,v in n.items() if k not in ('path','source','still','sha256','engineering','history')}
                       for n in read(DB,[]) if n['status']!='deleted'] }
 def change(d):
@@ -323,7 +360,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     else:os.link(tmp,dest)
                 finally:tmp.unlink(missing_ok=True)
                 try:
-                    c=add(dest,project or dest.stem)
+                    c=add(dest,project or Path(name).stem,title=Path(name).stem)
                 except Exception:
                     dest.unlink(missing_ok=True)
                     raise
@@ -334,6 +371,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 import reminders
                 return self.reply(reminders.configure(data.get('action')))
             if path=='/decision':return self.reply(dispatch.decide(data))
+            if path=='/clip/clear':return self.reply(clear_recent(data.get('entries')))
+            if path=='/clip':return self.reply(move_clip(data.get('id'),data.get('action')))
             if path=='/folder':return self.reply(select_folder(data.get('name'),data.get('action','open')))
             if path=='/chatgpt':
                 return self.reply(PANEL.send(chatgpt_review(data['clip'],data.get('revisions',{}))))

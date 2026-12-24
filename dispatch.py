@@ -49,6 +49,7 @@ def submit(d):
     exe=executable()
     with lock('notes'):
         c=getclip(d['clip'])
+        if c.get('removedAt'):raise ValueError('请先从最近删除恢复此版本')
         playable(c)
         table=jobs()
         prior=table.get(c['id'])

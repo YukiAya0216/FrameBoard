@@ -109,6 +109,23 @@ def scan(p,shots,cover,key):
         write(CACHE/(key+'.json'),dict(times=times,shots=shots,end=end))
         return dict(width=w,height=h,fps=round(rate,3),count=len(times),end=end,shotCount=len(shots))
 
+def restore_clip(lib,c):
+    # Preserve the original version and all note references. Resolve a reused
+    # number with a display label only, never by relabelling the replacement.
+    c.pop('removedAt',None)
+    c.pop('dismissed',None)
+    c.pop('recovery',None)
+    used={x.get('recovery',x['version']) for x in lib
+          if x is not c and x['project']==c['project'] and not x.get('removedAt')}
+    label=c['version']
+    if label in used:
+        n=1
+        while True:
+            candidate=label+' 恢复'+(str(n) if n>1 else '')
+            if candidate not in used:break
+            n+=1
+        c['recovery']=candidate
+
 def add(path,project='',version='',title='',shots=None,cover=None,kind='自动估计',source='',start=0):
     p=Path(path).resolve()
     if not p.is_file() or p.suffix.lower() not in ('.mp4','.m4v','.mov','.webm','.mkv'):
@@ -118,16 +135,21 @@ def add(path,project='',version='',title='',shots=None,cover=None,kind='自动�
         project=project.strip() or p.parent.name
         sig=signature(p)
         for c in lib:
-            if c['project']==project and c['path']==str(p) and c['stat']==sig: return c
+            if c['project']==project and c['path']==str(p) and c['stat']==sig:
+                if c.get('removedAt'):
+                    restore_clip(lib,c)
+                    write(LIB,lib)
+                return c
         sha=digest(p)
         # Keep legacy IDs. The same original can be reviewed independently in two folders.
         for c in lib:
             if c['project']==project and c['path']==str(p) and c['sha256']==sha:
+                if c.get('removedAt'):restore_clip(lib,c)
                 c['stat']=sig
                 write(LIB,lib)
                 return c
         uid=hashlib.sha256(json.dumps([str(p),sha,project]).encode()).hexdigest()[:20]
-        versions=[int(c['version'][1:]) for c in lib if c['project']==project and c['version'].startswith('V') and c['version'][1:].isdigit()]
+        versions=[int(c['version'][1:]) for c in lib if not c.get('removedAt') and c['project']==project and c['version'].startswith('V') and c['version'][1:].isdigit()]
         version=version.strip() or 'V'+str(1+max(versions,default=0))
         title=title.strip() or p.stem
         c=dict(id=uid,project=project,version=version,title=title,path=str(p),stat=sig,sha256=sha,

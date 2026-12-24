@@ -76,7 +76,7 @@ function renderFolders(){
   }
  }
  list.scrollTop=top
- const count=data.trash?.length||0
+ const count=(data.trash?.length||0)+recentClips().length
  $('trash').hidden=!count
  $('trash').querySelector('small').textContent=count
  if(!names.length)list.innerHTML='<p>暂无项目夹</p>'
@@ -119,8 +119,70 @@ async function moveFolder(name,action,reopen=false){
  }catch(e){say(e.message)}
  finally{changing=false}
 }
+function confirmRemoval(c){
+ if(!canSwitch())return
+ if(active(data.jobs?.[c.id]))return say('此版本正在处理，请等任务结束后再移除')
+ const n=data.notes.filter(x=>x.clip===c.id).length
+ popup('移除此版本？','<strong>'+esc(c.version+' · '+c.title)+'</strong><p>移到「最近删除」后可恢复。原片'+(n?'和 '+n+' 条批注':'')+'会保留。新视频按剩余版本编号。</p><div class="bar"><span class="push"></span><button id="keepClip">取消</button><button class="gold" id="confirmClip">移除视频</button></div>')
+ $('keepClip').onclick=()=>modal.close()
+ $('confirmClip').onclick=()=>moveClip(c,'trash')
+}
+async function moveClip(c,action,reopen=false){
+ if(!canSwitch())return
+ const current=clip?.id===c.id
+ changing=true
+ if(modal.open)modal.close()
+ try{
+  await taskRequest('/clip',{id:c.id,action})
+  await sync()
+  changing=false
+  if(action==='trash'){
+   if(current&&!hasDraft())await openFolder(c.project,true)
+   say(c.version+' 已移至最近删除',6500)
+   const undo=document.createElement('button')
+   undo.id='undo';undo.textContent='撤销'
+   undo.onclick=()=>moveClip(c,'restore',current&&folder===c.project)
+   $('toast').append(undo)
+  }else{
+   if(!hasDraft()&&folder===c.project&&(reopen||!clip))await switchClip(c.id)
+   say('已恢复「'+c.title+'」')
+  }
+ }catch(e){say(e.message)}
+ finally{changing=false}
+}
+const recentClips=()=>(data.removedClips||[]).filter(c=>!c.dismissed).sort((a,b)=>b.removedAt-a.removedAt)
+function confirmClear(rows,all){
+ const title=all?'清空 '+rows.length+' 条视频记录？':'清除这条视频记录？'
+ popup(title,'<p>'+(all?'':esc(rows[0].title)+'<br>')+'清除后无法从「最近删除」恢复。原片、批注和项目夹会保留，旧链接仍可打开。</p><div class="bar"><span class="push"></span><button id="keepRecent">取消</button><button id="confirmClear" class="gold">'+(all?'清空视频记录':'清除记录')+'</button></div>')
+ $('keepRecent').onclick=showTrash
+ $('confirmClear').onclick=async()=>{
+  $('confirmClear').disabled=true
+  modal.close()
+  try{
+   const entries=Object.fromEntries(rows.map(c=>[c.id,c.removedAt]))
+   const result=await taskRequest('/clip/clear',{entries})
+   await sync()
+   if(!modal.open&&(recentClips().length||data.trash?.length))showTrash()
+   else say('已清除 '+result.cleared+' 条视频记录')
+  }catch(e){say(e.message)}
+ }
+}
 function showTrash(){
  popup('最近删除','<div id="restoreList"></div>')
+ const rows=recentClips(),list=$('restoreList')
+ if(rows.length){
+  list.innerHTML='<div class="recentHead"><strong>视频 · '+rows.length+'</strong><span class="push"></span><button id="clearClips" class="plain">清空视频记录</button></div>'
+  $('clearClips').onclick=()=>confirmClear(rows,true)
+  for(const c of rows){
+   const row=document.createElement('div')
+   row.className='recentClip'
+   row.innerHTML='<img alt="" loading="lazy" src="/cover/'+c.id+'"><span class="truncate">'+esc(c.version+' · '+c.title)+'<small class="truncate">'+esc(c.project)+'</small></span><button class="plain recover">恢复</button><button class="plain dismiss">清除</button>'
+   row.querySelector('.recover').onclick=()=>moveClip(c,'restore')
+   row.querySelector('.dismiss').onclick=()=>confirmClear([c],false)
+   list.append(row)
+  }
+  if(data.trash?.length)list.insertAdjacentHTML('beforeend','<div class="recentHead"><strong>项目夹</strong></div>')
+ }
  for(const {name} of data.trash||[]){
   const b=document.createElement('button')
   b.className='folderRow'
