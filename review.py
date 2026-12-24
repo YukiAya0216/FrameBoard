@@ -2,7 +2,7 @@
 import dispatch, io, zipfile
 import threading
 import argparse, datetime, http.server, re, socket, urllib.parse, traceback
-from media import (motion_sheet, decode_frame, BASE, DB, LIB, DATA, FRAMES, CACHE, INBOX, add, getclip, index,
+from media import (waveform, motion_sheet, decode_frame, BASE, DB, LIB, DATA, FRAMES, CACHE, INBOX, add, getclip, index,
                    playable, capture, stamp, read, write, lock, Path, time, json, uuid, os)
 
 def now():return datetime.datetime.now().astimezone().isoformat(timespec='milliseconds')
@@ -33,6 +33,18 @@ def change(d):
             b=shots[j+1][0] if j+1<len(shots) else c['count']
             point=d.get('point')
             if point is not None and not (len(point)==2 and all(0<=v<=1 for v in point)):raise ValueError('标记超出画面')
+            track=d.get('track','video')
+            if track not in ('video','audio'):raise ValueError('无效批注类型')
+            audio={}
+            if track=='audio':
+                last=d.get('endFrame',i)
+                if type(last)!=int or not i<=last<c['count'] or point is not None:
+                    raise ValueError('音频范围有误')
+                if not waveform(c):raise ValueError('当前视频没有音轨')
+                end=meta['times'][last+1] if last+1<c['count'] else meta['end']
+                end_shot=max(k for k,cut in enumerate(shots) if cut[0]<=last)
+                audio=dict(endFrame=last,endUs=end,endTimecode=stamp(end),
+                           endShot=end_shot+1,endShotFrame=last-shots[end_shot][0])
             still=capture(c,i)
             engineering=Path(c['path']).parent/'工程'
             note=dict(id=uuid.uuid4().hex[:12],clip=c['id'],project=c['project'],version=c['version'],
@@ -41,6 +53,7 @@ def change(d):
                       shotTime=stamp(t-meta['times'][a]),basis=c['kind'],source=c['source'],
                       engineering=str(engineering) if engineering.exists() else '',
                       point=point,text=body,still=str(still),created=now(),status='open',result='',history=[])
+            note.update(track=track,**audio)
             notes.append(note)
         else:
             note=next((n for n in notes if n['id']==d['id']),None)
@@ -63,7 +76,7 @@ def change(d):
 def export(uid,include_frames):
     clip=getclip(uid)
     notes=sorted((n for n in state()['notes'] if n['clip']==uid),key=lambda n:n['frame'])
-    fields=('id','timecode','frame','shot','shotFrame','basis','point','text','status','result')
+    fields=('id','track','us','timecode','frame','endFrame','endUs','endTimecode','endShot','endShotFrame','shot','shotFrame','basis','point','text','status','result')
     rows=[{k:n.get(k) for k in fields} for n in notes]
     report={k:clip[k] for k in ('project','version','fps','sha256')}
     report['notes']=rows
@@ -72,6 +85,9 @@ def export(uid,include_frames):
     with zipfile.ZipFile(buf,'w',zipfile.ZIP_DEFLATED) as z:
         for n in rows:
             lines.append(f"{n['timecode']}  F{n['frame']:04d}  镜头 {n['shot']}（{n['basis']}）")
+            if n['track']=='audio':
+                lines.append('音频点' if n['frame']==n['endFrame'] else
+                             f"音频至 {n['endTimecode']}，末帧 F{n['endFrame']}，镜头 {n['endShot']}")
             if n['point']:lines.append('位置  横向 {:.1%}  纵向 {:.1%}'.format(*n['point']))
             lines.extend([n['text'],n['result'],''])
         if include_frames:
@@ -142,7 +158,11 @@ def chatgpt_review(uid,revisions=None):
             size+=path.stat().st_size
             if size>90*1024**2:raise ValueError('画面超过 90 MB，请在侧栏直接打开原视频')
             frames[frame]='data:image/jpeg;base64,'+base64.b64encode(path.read_bytes()).decode('ascii')
-        rows.append(dict(frame=frame,us=n['us'],text=n['text'],point=n['point'],shot=n['shot'],
+        text=n['text']
+        if n.get('track')=='audio':
+            label='音频点' if n['endFrame']==frame else f"音频至 {n['endTimecode']}，末帧 F{n['endFrame']}，镜头 {n['endShot']}"
+            text=f'【{label}，未附声音】{text}'
+        rows.append(dict(frame=frame,us=n['us'],text=text,point=n['point'],shot=n['shot'],
                          shotFrame=n['shotFrame'],estimated=n['basis']=='自动估计'))
     return dict(format='frameboard/1',title=clip['project']+' · '+clip['version'],notes=rows,frames=frames)
 
@@ -269,6 +289,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path=='/state':return self.reply(state())
         m=re.fullmatch(r'/export/([a-f0-9]{20})[.]frameboard[.]json',path)
         if m:return self.reply(chatgpt_review(m[1]))
+        m=re.fullmatch(r'/waveform/([a-f0-9]{20})',path)
+        if m:return self.reply({'peaks':waveform(getclip(m[1]))})
         m=re.fullmatch(r'/motion/([a-f0-9]{20})/([0-9]{1,9})',path)
         if m:
             sheet=motion_sheet(getclip(m[1]),int(m[2]))

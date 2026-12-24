@@ -15,7 +15,7 @@ cat > "$app/Info.plist" <<'PLIST'
 <key>CFBundleDevelopmentRegion</key><string>zh_CN</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleVersion</key><string>9</string>
-<key>CFBundleShortVersionString</key><string>0.2.3</string>
+<key>CFBundleShortVersionString</key><string>0.3.0</string>
 <key>CFBundleIconFile</key><string>Icon</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>NSHighResolutionCapable</key><true/>

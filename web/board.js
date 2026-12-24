@@ -54,12 +54,17 @@ function sprite(i){
 }
 function drawAnchor(){
  $('at').textContent=stamp(idx.times[anchor??frame])
- $('locked').textContent=anchor!==null?'已锁帧':''
+ $('locked').textContent=audioRange?'音频':anchor!==null?'已锁帧':''
+ $('at').closest('.anchor').classList.toggle('audio',!!audioRange)
+ $('locate').hidden=!!audioRange
+ if(audioRange)$('at').textContent=audioLabel(audioRange)
+ box.placeholder=audioRange?'写下这段声音需要修改的地方…':'写下这帧需要修改的地方…'
+ renderSound()
  $('cancel').hidden=anchor===null&&!pick
  $('locate').classList.toggle('on',!!point||pick)
  $('locate').lastChild.textContent=point?'移除标记':pick?'取消标记':'标位置'
  $('screen').classList.toggle('picking',pick)
- $('send').innerHTML=(edit?'保存修改':'添加批注')+ico('send')
+ $('send').innerHTML=(edit?'保存修改':audioRange?'添加音频批注':'添加批注')+ico('send')
  drawPin()
 }
 function drawPin(){
@@ -80,6 +85,7 @@ function display(i){
  $('tc').textContent=stamp(us)
  $('frame').textContent='F'+pad(frame,4)
  tl.setAttribute('aria-valuenow',frame)
+ if(!listening)wavePosition(frame)
  $('head').style.left='calc('+100*frame/Math.max(1,clip.count-1)+'% - 1px)'
  if(anchor===null)$('at').textContent=stamp(us)
  const j=find(idx.shots,frame,x=>x[0])
@@ -294,7 +300,11 @@ window.addEventListener('pagehide',leaveBoard)
 window.addEventListener('pageshow',resumeDisplay)
 window.addEventListener('focus',resumeDisplay)
 function seek(i){
+ stopListening()
  if(!idx)return
+ if(audioRange&&i!==audioRange[0]&&!edit&&!box.value.trim()){
+  audioRange=null;anchor=null;drawAnchor()
+ }
  firstPlay=false
  if(buffering){buffering=false;playUI()}
  v.pause()
@@ -305,12 +315,14 @@ function seek(i){
  if(v.readyState)v.currentTime=(a+(b-a)*.45)/1e6
 }
 function freeze(){
+ stopListening()
  if(buffering||!v.paused){
   v.pause()
   seek(frameMode&&!motion.hidden&&shown>=0 ? shown : atUs(Math.round(v.currentTime*1e6)))
  }
 }
 function toggle(){
+ stopListening()
  if(!idx||loading)return
  if(buffering||!v.paused){freeze();return}
  if(pick){pick=false;drawAnchor()}
@@ -347,15 +359,241 @@ v.addEventListener('timeupdate',paintMotion)
 $('play').onclick=toggle
 $('prev').onclick=()=>seek(frame-1)
 $('next').onclick=()=>seek(frame+1)
-$('mute').onclick=()=>{v.muted=!v.muted;$('mute').innerHTML=ico(v.muted?'silent':'sound')}
+$('mute').onclick=()=>{v.muted=!v.muted;audition.muted=v.muted;$('mute').innerHTML=ico(v.muted?'silent':'sound')}
 $('rate').onclick=()=>{
  const options=[.25,.5,.75,1,1.25,1.5,2]
  speed=options[(options.indexOf(speed)+1)%options.length]
- v.playbackRate=speed;$('rate').textContent=speed+'×'
+ v.playbackRate=speed;audition.playbackRate=speed;$('rate').textContent=speed+'×'
 }
 function wide(on){document.body.classList.toggle('wide',on);$('full').innerHTML=ico(on?'shrink':'full');drawPin()}
 $('full').onclick=()=>wide(!document.body.classList.contains('wide'))
 window.onresize=()=>clip&&drawPin()
+// Audio annotations use presentation frame indices. The last frame is
+// inclusive, playback stops at the next frame's timestamp.
+const wave=$('wave'),audition=$('audition'),trackToggle=$('trackToggle')
+let wavePeaks=null,waveID='',audioRange=null,dragAudio=null,listening=false,listenFrom=0,listenTo=0,listenTick=0
+const boundary=i=>idx.times[i]??idx.end
+const leftPct=f=>100*f/Math.max(1,clip.count-1)
+const audioLabel=([a,b])=>stamp(boundary(a))+(a===b?'':' – '+stamp(boundary(b+1)))
+function wavePosition(f){
+ if($('soundTrack').hidden)return
+ $('waveHead').style.left=leftPct(f)+'%'
+ wave.setAttribute('aria-valuenow',f)
+ wave.setAttribute('aria-valuetext',stamp(idx.times[f]))
+}
+function tintRange(pair){
+ const band=$('waveRange')
+ band.hidden=!pair
+ if(pair){
+  const [a,b]=pair
+  band.style.left=leftPct(a)+'%'
+  band.style.width=(b===a?0:Math.min(100,leftPct(b+1))-leftPct(a))+'%'
+ }
+ $('soundTime').textContent=pair?audioLabel(pair):'点击定点 · 拖动选段'
+}
+function drawWave(){
+ if(!idx||!wavePeaks?.length||$('soundTrack').hidden)return
+ const canvas=$('peaks'),scale=Math.min(2,devicePixelRatio||1)
+ const w=canvas.width=Math.round(wave.clientWidth*scale),h=canvas.height=Math.round(wave.clientHeight*scale)
+ if(!w||!h)return
+ const ctx=canvas.getContext('2d')
+ ctx.fillStyle='#27403f';ctx.fillRect(0,h/2,w,1)
+ const step=Math.max(2,Math.round(2*scale))
+ ctx.fillStyle='#62cbbd'
+ // Match the frame-based picture scrubber, even for variable frame rates.
+ const bin=x=>{
+  const f=clip.count*Math.min(1,x/w),i=Math.floor(f)
+  const t=boundary(i)+(boundary(i+1)-boundary(i))*(f-i)
+  return Math.floor(t*wavePeaks.length/idx.end)
+ }
+ for(let x=0;x<w;x+=step){
+  const first=bin(x),stop=Math.max(first+1,bin(x+step))
+  let peak=0
+  for(let k=first;k<stop;k++)peak=Math.max(peak,wavePeaks[k]||0)
+  const amp=Math.round(Math.pow(peak/65535,.8)*(h-10*scale))
+  ctx.fillRect(x,(h-amp)/2,step-1,amp)
+ }
+ ctx.fillStyle='#b9f4ea80'
+ for(const [cut] of idx.shots)if(cut)ctx.fillRect(Math.round(leftPct(cut)*w/100),0,scale,h)
+}
+new ResizeObserver(drawWave).observe(wave)
+function renderSound(){
+ if(!clip||!idx)return
+ const show=!$('soundTrack').hidden,ready=!!wavePeaks?.length
+ trackToggle.setAttribute('aria-expanded',show)
+ for(const id of ['listen','repeatAudio','selectShot','audioNote'])$(id).disabled=!ready
+ $('clearAudio').hidden=!audioRange||!!edit
+ $('listen').classList.toggle('on',listening)
+ $('listen').textContent=listening?'停止':audioRange?'试听':'单听'
+ $('listen').title=audioRange?(audioRange[0]===audioRange[1]?'单听该点前后各一秒':'只听选中范围'):'只听声音，从当前帧开始'
+ if(!show)return
+ if(!listening)wavePosition(frame)
+ tintRange(audioRange)
+ $('waveNotes').replaceChildren()
+ for(const n of notes().filter(n=>n.track==='audio')){
+  const b=document.createElement('button')
+  b.className=n.status
+  b.title=audioLabel([n.frame,n.endFrame])+' · '+n.text
+  b.setAttribute('aria-label',b.title)
+  b.style.left=leftPct(n.frame)+'%'
+  b.style.width=Math.max(0,Math.min(100,leftPct(n.endFrame+1))-leftPct(n.frame))+'%'
+  b.onclick=()=>jump(n)
+  $('waveNotes').append(b)
+ }
+}
+async function openSound(){
+ $('soundTrack').hidden=false
+ wave.setAttribute('aria-valuemax',clip.count-1)
+ renderSound()
+ if(waveID===clip.id){drawWave();return}
+ const id=waveID=clip.id
+ $('waveStatus').textContent='正在读取音轨…'
+ try{
+  const result=await api('/waveform/'+id)
+  if(waveID!==id)return
+  wavePeaks=result.peaks
+  $('waveStatus').textContent=wavePeaks.length?(wavePeaks.some(Boolean)?'':'音轨静音'):'当前视频没有音轨'
+  drawWave();renderSound()
+ }catch(e){
+  if(waveID===id){waveID='';$('waveStatus').textContent='音轨读取失败，请收起后重试'}
+ }
+}
+function resetSound(){
+ stopListening()
+ dragAudio=audioRange=wavePeaks=null;waveID=''
+ $('soundTrack').hidden=true
+ trackToggle.setAttribute('aria-expanded','false')
+ $('peaks').width=1
+ audition.removeAttribute('src');audition.load()
+}
+function stopListening(){
+ if(!listening)return
+ listening=false
+ cancelAnimationFrame(listenTick)
+ audition.pause()
+ renderSound()
+}
+function stopAtSound(){
+ const i=atUs(Math.round(audition.currentTime*1e6))
+ stopListening()
+ if(!audioRange)seek(i)
+}
+function audioTick(){
+ if(!listening)return
+ if(!audition.seeking&&(audition.ended||audition.currentTime>=listenTo)){
+  if($('repeatAudio').getAttribute('aria-pressed')!=='true')return stopListening()
+  audition.currentTime=listenFrom
+  audition.play().catch(stopListening)
+ }
+ const us=Math.round(audition.currentTime*1e6)
+ wavePosition(atUs(us))
+ $('soundTime').textContent=stamp(us)+' / '+stamp(listenTo*1e6)
+ listenTick=requestAnimationFrame(audioTick)
+}
+$('listen').onclick=()=>{
+ if(listening)return stopAtSound()
+ freeze()
+ const [a,b]=audioRange||[frame,clip.count-1],single=audioRange&&a===b
+ listenFrom=Math.max(0,boundary(a)/1e6-(single?1:0))
+ listenTo=Math.min(idx.end/1e6,single?boundary(a)/1e6+1:boundary(b+1)/1e6)
+ if(v.muted)say('当前已静音，点音量按钮可听到声音')
+ if(!audition.hasAttribute('src'))audition.src='/movie/'+clip.id
+ audition.currentTime=listenFrom
+ audition.playbackRate=speed
+ audition.muted=v.muted
+ listening=true;renderSound()
+ audition.play().then(audioTick).catch(e=>{
+  if(e.name==='AbortError')return
+  stopListening();say('试听失败，请确认原片可用')
+ })
+}
+$('repeatAudio').onclick=()=>{
+ const b=$('repeatAudio')
+ b.setAttribute('aria-pressed',b.getAttribute('aria-pressed')!=='true')
+}
+function canSelectAudio(){
+ if(!wavePeaks?.length)return false
+ if(edit||point||pick||box.value.trim()){say('请先保存或取消正在写的批注');return false}
+ return true
+}
+function chooseAudio(a,b){
+ freeze()
+ activeNote=null;audioRange=[a,b];anchor=a
+ seek(a);drawAnchor()
+}
+$('selectShot').onclick=()=>{
+ if(!canSelectAudio())return
+ if(listening)stopAtSound()
+ freeze()
+ chooseAudio(idx.shots[shot][0],(idx.shots[shot+1]?.[0]??clip.count)-1)
+}
+$('audioNote').onclick=()=>{
+ if(!audioRange){
+  if(!canSelectAudio())return
+  if(listening)stopAtSound()
+  freeze();chooseAudio(frame,frame)
+ }
+ focusNote()
+}
+$('clearAudio').onclick=()=>{
+ if(box.value.trim())return say('请先保存或取消正在写的批注')
+ stopListening();activeNote=null;reset()
+}
+trackToggle.onclick=()=>{
+ if(!idx||loading)return
+ if($('soundTrack').hidden)return openSound()
+ if(audioRange&&(edit||box.value.trim()))return say('请先保存或取消音频批注')
+ stopListening()
+ if(audioRange)reset()
+ $('soundTrack').hidden=true;renderSound()
+}
+function soundCursor(e){
+ const r=wave.getBoundingClientRect(),ratio=clamp((e.clientX-r.left)/r.width,0,1)
+ const raw=ratio*(clip.count-1)
+ let i=Math.round(raw),distance=4,cut=false
+ if(!e.altKey)for(const [f] of idx.shots){
+  const dx=Math.abs(f-raw)*r.width/Math.max(1,clip.count-1)
+  if(dx<distance){i=f;cut=true;distance=dx}
+ }
+ $('waveHint').hidden=false
+ $('waveHint').textContent=(cut?'切点 · ':'')+stamp(idx.times[i])
+ $('waveHint').style.left=clamp(leftPct(i),12,88)+'%'
+ return {i,cut}
+}
+function soundPair(a,b){
+ if(a.i>b.i)return soundPair(b,a)
+ return [a.i,Math.max(a.i,b.i-(b.cut?1:0))]
+}
+wave.onpointerdown=e=>{
+ if(e.button||e.target.closest('button')||!canSelectAudio())return
+ freeze()
+ wave.setPointerCapture(e.pointerId)
+ dragAudio=soundCursor(e)
+ tintRange([dragAudio.i,dragAudio.i])
+}
+wave.onpointermove=e=>{
+ if(!wavePeaks?.length)return
+ const at=soundCursor(e)
+ if(dragAudio)tintRange(soundPair(dragAudio,at))
+}
+wave.onpointerup=e=>{
+ if(!dragAudio)return
+ const pair=soundPair(dragAudio,soundCursor(e))
+ dragAudio=null;$('waveHint').hidden=true
+ chooseAudio(...pair)
+}
+wave.onpointercancel=()=>{dragAudio=null;tintRange(audioRange);$('waveHint').hidden=true}
+wave.onpointerleave=()=>{$('waveHint').hidden=true}
+wave.onkeydown=e=>{
+ if(!['ArrowLeft','ArrowRight'].includes(e.key))return
+ e.stopPropagation();e.preventDefault()
+ if(!canSelectAudio())return
+ const [a,b]=audioRange||[frame,frame],d=e.key==='ArrowRight'?1:-1
+ const i=clamp(a+d,0,clip.count-1)
+ if(e.shiftKey)chooseAudio(a,clamp(b+d,a,clip.count-1))
+ else chooseAudio(i,i)
+}
+
 function mapTimeline(e){
  const r=tl.getBoundingClientRect(),f=clamp((e.clientX-r.left)/r.width,0,1)
  const i=Math.round((clip.count-1)*f)
@@ -393,6 +631,7 @@ async function switchClip(id){
  if(box.value.trim()||point){say('请先提交或取消当前批注');return}
  const next=data.clips.find(c=>c.id===id)
  if(!next)return
+ stopListening()
  loading=true;buffering=false;v.pause();playUI()
  const same=clip&&clip.project===next.project&&clip.count===next.count&&clip.end===next.end
  const url=new URL(location.href)
@@ -404,7 +643,7 @@ async function switchClip(id){
   const meta=await api('/index/'+id)
   $('screen').classList.remove('blank')
   for(const id of ['body','send','dictate','locate'])$(id).disabled=false
-  clearStill();clearTimeout(resumeTimer);resetMotion()
+  clearStill();clearTimeout(resumeTimer);resetMotion();resetSound()
   clip=next;idx=meta;shot=-1;frame=i;activeNote=null;openOnly=false
   reset()
   $('project').textContent=clip.project;$('version').textContent=clip.version;$('title').textContent=clip.title
@@ -741,6 +980,7 @@ async function submitCodexBatch(batch,pending){
 
 function render(){
  renderDispatch()
+ renderSound()
  const list=$('list'),ns=notes()
  $('count').textContent=ns.length
  $('comments').classList.toggle('active',tab==='notes')
@@ -748,7 +988,7 @@ function render(){
  $('filter').hidden=tab!=='notes'
  $('filter').classList.toggle('on',openOnly)
  $('filter').title=openOnly?'显示全部批注':'只看待处理'
- $('marks').innerHTML=ns.map(n=>'<button class="'+n.status+'" data-id="'+n.id+'" title="'+n.timecode+' · '+esc(n.text)+'"></button>').join('')
+ $('marks').innerHTML=ns.map(n=>'<button class="'+n.status+(n.track==='audio'?' audio':'')+'" data-id="'+n.id+'" title="'+n.timecode+' · '+esc(n.text)+'"></button>').join('')
  Array.from($('marks').children).forEach((b,i)=>{b.style.left=100*ns[i].frame/Math.max(1,clip.count-1)+'%';b.onclick=()=>jump(ns[i])})
  if(tab==='shots'){
   list.innerHTML=idx.shots.map(([f,name],i)=>'<button class="shotrow"><i style="'+sprite(i+16)+'"></i><span>'+pad(i+1)+'　'+esc(name||'自动估计切点')+'<small>'+stamp(idx.times[f])+'　F'+pad(f,4)+'</small></span></button>').join('')
@@ -760,8 +1000,14 @@ function render(){
  if(!visible.length)list.innerHTML='<div class="empty">'+empty+'<strong>'+(openOnly?'没有待处理的批注':'还没有批注')+'</strong><span>'+(openOnly?'点击右上角筛选，查看全部批注':'暂停画面，按 C 给这一帧写批注')+'</span></div>'
  for(const n of visible){
   const el=document.createElement('div'),done=n.status==='done'
-  el.className='note '+n.status;el.id='n'+n.id
+  el.className='note '+n.status+(n.track==='audio'?' audio':'');el.id='n'+n.id
   el.innerHTML='<div class="notehead"><button>'+n.timecode+'</button> F'+pad(n.frame,4)+(n.point?ico('pin'):'')+'<span class="push"></span>'+(done?'已处理':'待处理')+'</div><p>'+esc(n.text)+'</p>'+(n.result?'<div class="result">'+esc(n.result)+'</div>':'')+'<div class="actions"><button class="plain small">'+(done?'重新打开':'标为已处理')+'</button><span class="push"></span><button class="plain small">编辑</button><button class="plain small">删除</button></div>'
+  if(n.track==='audio'){
+   const detail=document.createElement('div')
+   detail.className='audioDetail'
+   detail.textContent=(n.frame===n.endFrame?'音频点':'音频段 · 至 '+n.endTimecode+' / F'+pad(n.endFrame,4))+' · 镜头 '+n.shot+(n.endShot!==n.shot?'–'+n.endShot:'')
+   el.querySelector('.notehead').after(detail)
+  }
   const [go,status,modify,remove]=el.querySelectorAll('button')
   const job=currentJob()
   const held=active(job)&&job.notes.includes(n.id)
@@ -786,6 +1032,13 @@ function render(){
  }
 }
 function jump(n){
+ if(!box.value.trim()&&!point&&!edit){
+  pick=false
+  audioRange=n.track==='audio'?[n.frame,n.endFrame]:null
+  anchor=audioRange?n.frame:null
+  if(audioRange)openSound()
+  drawAnchor()
+ }
  activeNote=n;seek(n.frame)
  if(tab!=='notes'||openOnly&&n.status==='done'){tab='notes';openOnly=false;render()}
  $('n'+n.id)?.scrollIntoView({block:'nearest'})
@@ -794,16 +1047,17 @@ $('shots').onclick=$('where').onclick=()=>{if(clip){wide(false);tab='shots';rend
 $('comments').onclick=()=>{if(clip){tab='notes';render()}}
 $('filter').onclick=()=>{if(clip){openOnly=!openOnly;render()}}
 function reset(){
- anchor=null;point=null;edit=null;pick=false;box.value='';box.blur();drawAnchor()
+ stopListening();audioRange=null;anchor=null;point=null;edit=null;pick=false;box.value='';box.blur();drawAnchor()
 }
 function focusNote(){
  firstPlay=false
  if(!idx)return
+ if(listening&&!audioRange&&anchor===null){stopAtSound();chooseAudio(frame,frame)}
  wide(false);freeze();box.focus()
 }
-box.onfocus=()=>{if(idx){firstPlay=false;freeze();if(anchor===null)anchor=frame;drawAnchor()}}
+box.onfocus=()=>{if(idx){firstPlay=false;if(listening&&!audioRange&&anchor===null){stopAtSound();chooseAudio(frame,frame)}freeze();if(anchor===null)anchor=frame;drawAnchor()}}
 box.oninput=()=>{if(idx&&anchor===null){freeze();anchor=frame;drawAnchor()}}
-box.onblur=()=>{setTimeout(()=>{if(!edit&&!pick&&!point&&!box.value&&document.activeElement!==box&&idx){anchor=null;drawAnchor()}},100)}
+box.onblur=()=>{setTimeout(()=>{if(!audioRange&&!edit&&!pick&&!point&&!box.value&&document.activeElement!==box&&idx){anchor=null;drawAnchor()}},100)}
 $('cancel').onclick=()=>{activeNote=null;reset()}
 $('locate').onclick=()=>{
  if(!idx||edit)return edit&&say('编辑只更改文字，原来的位置会保留')
@@ -817,6 +1071,7 @@ $('locate').onclick=()=>{
 $('screen').onclick=e=>{
  if(!idx)return
  if(!pick&&!e.altKey)return toggle()
+ if(audioRange)return say('请先保存或取消音频批注')
  freeze()
  if(anchor!==null&&frame!==anchor){seek(anchor);return say('已回到锁定帧，请重新点选')}
  const [x,y,w,h]=rect(),r=v.getBoundingClientRect(),a=(e.clientX-r.left-x)/w,b=(e.clientY-r.top-y)/h
@@ -843,7 +1098,7 @@ function sync(){
  return refreshQueue
 }
 async function update(n,action){
- try{await post({action,id:n.id,updated:n.updated});if(edit?.id===n.id)reset();if(activeNote?.id===n.id)activeNote=null;drawPin();await sync()}
+ try{await post({action,id:n.id,updated:n.updated});if(edit?.id===n.id||(activeNote?.id===n.id&&audioRange&&!box.value.trim()))reset();if(activeNote?.id===n.id)activeNote=null;drawPin();await sync()}
  catch(e){say(e.message)}
 }
 $('send').onclick=async()=>{
@@ -852,10 +1107,10 @@ $('send').onclick=async()=>{
  if(submitting)return
  submitting=true;box.disabled=true;$('send').disabled=true
  try{
-  const d=await post(edit?{action:'edit',id:edit.id,updated:edit.updated,text:box.value}:{action:'new',clip:clip.id,frame:anchor??frame,text:box.value,point})
+  const d=await post(edit?{action:'edit',id:edit.id,updated:edit.updated,text:box.value}:{action:'new',clip:clip.id,frame:anchor??frame,text:box.value,point,track:audioRange?'audio':'video',endFrame:audioRange?.[1]})
   reset();openOnly=false;tab='notes';await sync();render()
   const n=data.notes.find(n=>n.id===d.id)
-  if(n)jump(n)
+  if(n){jump(n);if(n.track==='audio')reset()}
   say('已保存到本机 · '+(n?.timecode||''),1850)
  }catch(e){say(e.message)}
  finally{box.disabled=false;submitting=false;$('send').disabled=false}
@@ -912,7 +1167,7 @@ document.addEventListener('keydown',e=>{
  }
  if(e.metaKey||e.ctrlKey||e.altKey)return
  const key=e.key.toLowerCase()
- if(key===' '){e.preventDefault();toggle()}
+ if(key===' '){e.preventDefault();if(listening)stopAtSound();else toggle()}
  if(key==='arrowleft'||key==='arrowright'){
   e.preventDefault();const dir=key==='arrowleft'?-1:1
   seek(e.shiftKey?atUs(idx.times[frame]+dir*1e6+1):frame+dir)
@@ -921,7 +1176,7 @@ document.addEventListener('keydown',e=>{
  if(key==='c'){e.preventDefault();focusNote()}
  if(key==='m')$('mute').click()
  if(key==='f')$('full').click()
- if(key==='escape'){wide(false);pick=false;drawAnchor()}
+ if(key==='escape'){stopListening();wide(false);pick=false;drawAnchor()}
 })
 async function start(){
  await sync()

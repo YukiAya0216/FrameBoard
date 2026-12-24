@@ -157,6 +157,22 @@ def test():
                 try: api(path,payload,**kw)
                 except urllib.error.HTTPError as exc: assert exc.code==code
                 else: raise AssertionError('Invalid request accepted')
+            assert api('/waveform/'+cid)['peaks']==[]
+            sound=dict(action='new',clip=cid,frame=7,endFrame=18,track='audio',text='检查同步')
+            rejected('/note',sound,400)
+            with patch.object(review,'waveform',return_value=[1]):
+                rejected('/note',dict(sound,endFrame=6),400)
+                rejected('/note',dict(sound,endFrame=48),400)
+                rejected('/note',dict(sound,point=[.1,.2]),400)
+                soundid=api('/note',sound)['id']
+                saved=next(n for n in api('/state')['notes'] if n['id']==soundid)
+                assert saved['endFrame']==18 and saved['endUs']==api('/index/'+cid)['times'][19]
+                assert saved['track']=='audio' and saved['endTimecode']=='00:00.792'
+                row=api('/export/'+cid+'.frameboard.json')['notes'][0]
+                assert '音频' in row['text'] and saved['endTimecode'] in row['text']
+                with zipfile.ZipFile(io.BytesIO(request('/export/'+cid+'.zip'))) as z:
+                    assert json.loads(z.read('notes.json'))['notes'][0]['endFrame']==18
+                api('/note',dict(action='deleted',id=soundid,updated=saved['updated']))
             revisions={noteid:note['updated']}
             batch=dict(clip=cid,revisions=revisions)
             rejected('/chatgpt/receive',dict(client=client_id),403,Origin='https://chatgpt.com')

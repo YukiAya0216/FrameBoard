@@ -42,7 +42,21 @@
 <div id="ticks"></div><div id="strip"></div>
 <div id="head"></div><div id="marks"></div><output id="hover"></output>
 </div>
-<div class="foot"><button id="where" class="plain" title="查看镜头目录"><b data-icon="film"></b><span id="shot"></span><b data-icon="right"></b></button><span class="push"></span><button id="compat" class="small plain" aria-pressed="false" title="播放黑屏时可切换为本机逐帧解码">兼容播放</button><span id="meta"></span></div>
+<div id="soundTrack" hidden>
+ <div id="wave" tabindex="0" role="slider" aria-label="音频波形，点击定位，拖动选择范围" aria-valuemin="0">
+  <canvas id="peaks"></canvas><div id="waveRange" hidden></div><div id="waveNotes"></div><div id="waveHead"></div>
+  <span id="waveStatus" role="status"></span><output id="waveHint" hidden></output>
+ </div>
+ <div class="bar" id="soundTools">
+  <button id="listen" class="small plain" title="单独试听，画面停在原处">单听</button>
+  <button id="repeatAudio" class="small plain" aria-pressed="false" title="循环试听">循环</button>
+  <span id="soundTime" class="mono"></span><span class="push"></span>
+  <button id="selectShot" class="small plain">本镜头</button><button id="clearAudio" class="small plain" hidden>清除</button>
+  <button id="audioNote" class="small">音频批注</button>
+ </div>
+ <audio id="audition" preload="none"></audio>
+</div>
+<div class="foot"><button id="where" class="plain" title="查看镜头目录"><b data-icon="film"></b><span id="shot"></span><b data-icon="right"></b></button><span class="push"></span><button id="trackToggle" class="small plain" aria-expanded="false" aria-controls="soundTrack" title="展开音频波形，单听和批注"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M2 8v4m4-8v12m4-15v18m4-13v8m4-6v4"/></svg>音轨</button><button id="compat" class="small plain" aria-pressed="false" title="播放黑屏时可切换为本机逐帧解码">兼容播放</button><span id="meta"></span></div>
 </section>
 <aside>
 <div class="tabs"><button id="comments" class="active"><b data-icon="bubble"></b>批注 <span id="count">0</span></button>

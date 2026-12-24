@@ -224,3 +224,33 @@ body.wide .stage{grid-template-columns:1fr}
 #inside .route{width:100%;display:block;text-align:left;white-space:normal;padding:15px;margin:10px 0}
 .route strong{font-size:15px;color:var(--gold)}
 .route small{display:block;font-size:13px;color:#bbc0ca;line-height:1.6;margin-top:5px}
+
+
+/* The waveform and picture strip share their horizontal inset. */
+#soundTrack{margin:9px 21px 0;--aqua:#6bddcf}
+#trackToggle{margin-right:6px;padding:4px 7px}
+#trackToggle[aria-expanded=true],#repeatAudio[aria-pressed=true],#listen.on{color:#79e4d6;background:#62d6c215}
+#wave{height:60px;position:relative;touch-action:none;cursor:crosshair;user-select:none;-webkit-user-select:none;background:#10191c;border-radius:5px;box-shadow:inset 0 0 0 1px #294040}
+#wave:focus-visible{outline:1px solid var(--aqua);outline-offset:2px}
+#peaks,#waveStatus{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+#waveStatus{display:grid;place-items:center;font-size:12px;color:var(--soft)}
+#waveHead,#waveRange,#waveNotes button{position:absolute;top:0;bottom:0;pointer-events:none}
+#waveHead{width:2px;background:var(--gold);transform:translateX(-1px)}
+#waveRange{background:#6efad842;border-inline:2px solid var(--aqua);min-width:3px;box-shadow:0 0 0 1px #0c161b}
+#waveNotes button{min-width:7px;pointer-events:auto;background:#68ddc832;border:0;border-left:2px solid #76f8dc;padding:0;border-radius:1px;top:1px;bottom:auto;height:11px}
+#waveNotes button:hover{background:#99f7eb}
+#waveNotes button.done{opacity:.55}
+#waveHint{position:absolute;bottom:calc(100% + 4px);padding:5px 7px;color:#e9fffb;background:#071110;border-radius:5px;transform:translateX(-50%);font:11px Menlo,monospace;pointer-events:none;white-space:nowrap;z-index:1}
+#soundTools{gap:5px;margin-top:6px;flex-wrap:wrap}
+#soundTime{color:var(--aqua);font-size:11px}
+#listen{color:var(--aqua)}
+#audioNote{color:#a5f7ea;background:#193633;border:1px solid #2d5d55;padding:5px 9px}
+#audioNote:hover{background:#255048}
+.anchor.audio,#marks button.audio,.note.audio .notehead button{color:#85e6d7}
+#marks button.audio{background:#7fe2d0;box-shadow:0 0 0 2px #72dfc644;top:auto;bottom:1px}
+.anchor.audio #at{font-size:11px}
+.note.audio .notehead button{background:#72dfc610}
+.audioDetail{font:11px/1.6 Menlo,monospace;color:#82ddcf;margin-top:5px}
+.wide .player:has(#soundTrack:not([hidden])) video{height:calc(100vh - 335px)}
+@media(max-width:1140px){#soundTrack{margin-inline:15px}#soundTools{gap:3px}}
+@media(max-width:960px){.foot #meta{display:none}#soundTime{order:5;flex-basis:100%}}

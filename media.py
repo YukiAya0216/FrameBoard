@@ -2,6 +2,7 @@ from pathlib import Path
 import os, io, hashlib, json, subprocess, tempfile, uuid, time
 from platform_support import exclusive
 import av
+import functools
 import threading
 import numpy as np
 from PIL import Image, ImageOps
@@ -193,6 +194,41 @@ def indexed_frames(c,i,count,limit=None):
             i+=1
             if i==stop:return
     raise ValueError('无法核对这一帧，请重试')
+
+
+# Waveforms are derived from the first playable audio stream. Keep only
+# bounded peak envelopes in RAM. Audio itself stays in the original movie.
+@functools.lru_cache(maxsize=8)
+def _peaks(path,stat,end):
+    size=max(1,min(16384,round(end/2000)))
+    peaks=np.zeros(size,dtype=np.float32)
+    with av.open(path) as movie:
+        if not movie.streams.audio:return []
+        stream=movie.streams.audio[0]
+        stream.codec_context.thread_count=1
+        cursor=0
+        for f in movie.decode(stream):
+            if not f.samples:continue
+            start=round(f.time*1e6) if f.time is not None else cursor
+            cursor=start+round(f.samples*1e6/f.sample_rate)
+            if cursor<=0 or start>=end:continue
+            data=f.to_ndarray()
+            # Preserve peaks from both channels, including out-of-phase audio.
+            samples=data.astype(np.float32,copy=False)
+            if data.dtype.kind in 'iu':
+                scale=2**(data.dtype.itemsize*8-1)
+                samples=samples/scale-(1 if data.dtype.kind=='u' else 0)
+            samples=np.abs(samples)
+            if samples.size!=f.samples:
+                samples=(samples.reshape(-1,f.samples).max(axis=0) if f.format.is_planar
+                         else samples.reshape(f.samples,-1).max(axis=1))
+            bins=((start+np.arange(f.samples)*(1e6/f.sample_rate))*(size/end)).astype(np.int64)
+            np.maximum.at(peaks,bins.clip(0,size-1),samples.ravel())
+    return np.rint(peaks.clip(0,1)*65535).astype(np.int32).tolist()
+
+def waveform(c):
+    path=playable(c)
+    return _peaks(str(path),tuple(signature(path)),c['end'])
 
 def decode_frame(c,i):
     return list(indexed_frames(c,i,1))[0]
