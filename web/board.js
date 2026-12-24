@@ -1,6 +1,7 @@
 'use strict'
 const $=id=>document.getElementById(id), v=$('video'), tl=$('timeline'), modal=$('modal'), box=$('body')
 const paths={
+ ...workspaceIcons,
  folder:'M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z',
  bell:'M5 10a7 7 0 0 1 14 0v4l2 3H3l2-3zM10 20q2 2 4 0M12 3V2',
  plus:'M12 4v16M4 12h16',down:'M6 9l6 6 6-6',right:'M9 6l6 6-6 6',left:'M15 6l-6 6 6 6',
@@ -40,18 +41,23 @@ async function api(path,options){
  return d
 }
 const post=d=>api('/note',{method:'POST',headers:{'X-Frame-Board':'1','Content-Type':'application/json'},body:JSON.stringify(d)})
-const projects=()=>data.folders.map(f=>f.name)
+const projects=()=>(data.folders||[]).map(f=>f.name)
 const notes=()=>data.notes.filter(n=>n.clip===clip.id).sort((a,b)=>a.frame-b.frame)
-const group=project=>data.clips.filter(c=>c.project===project).sort((a,b)=>b.version.localeCompare(a.version,'zh',{numeric:true})||b.added-a.added)
+function versionOrder(a,b){
+ const x=/^V(\d+)/i.exec(a.version),y=/^V(\d+)/i.exec(b.version)
+ if(x&&y&&x[1]===y[1]&&a.version.length!==b.version.length)return a.version.length-b.version.length
+ return b.version.localeCompare(a.version,'zh',{numeric:true})||b.added-a.added
+}
+const group=project=>data.clips.filter(c=>c.project===project).sort(versionOrder)
 function find(arr,value,fn=x=>x){
  let l=0,r=arr.length
  while(l+1<r){const m=(l+r)>>1;if(fn(arr[m])<=value)l=m;else r=m}
  return l
 }
 const atUs=t=>find(idx.times,t)
-function sprite(i){
+function tile(i){
  const rows=Math.ceil((idx.shots.length+16)/8)
- return 'background:url(/sheet/'+clip.id+') '+(i%8*100/7)+'% '+(Math.floor(i/8)*100/(rows-1))+'% / 800% '+rows*100+'%'
+ return 'url(/sheet/'+clip.id+') '+(i%8*100/7)+'% '+(Math.floor(i/8)*100/(rows-1))+'% / 800% '+rows*100+'%'
 }
 function drawAnchor(){
  $('at').textContent=stamp(idx.times[anchor??frame])
@@ -93,7 +99,7 @@ function display(i){
  if(j!==shot){
   shot=j
   const label=idx.shots[j][1]
-  $('shot').textContent=(clip.kind==='自动估计'?'估计切段 ':'镜头 ')+pad(j+1)+(label?'  ·  '+label:'')
+  $('shot').textContent=(clip.kind==='自动估计'?'估计切段 ':'镜头 ')+pad(j+1)+' / '+idx.shots.length+(label?'  ·  '+label:'')
   if(tab==='shots')highlight()
  }
  drawPin()
@@ -733,13 +739,14 @@ tl.onpointerup=e=>{
 function makeTimeline(){
  tl.setAttribute('aria-valuemax',clip.count-1)
  $('ticks').innerHTML=Array.from({length:6},(_,i)=>'<span>'+stamp(idx.end*i/5,false)+'</span>').join('')
- $('strip').innerHTML=Array.from({length:16},(_,i)=>'<i style="'+sprite(i)+'"></i>').join('')
+ $('strip').innerHTML=Array.from({length:16},(_,i)=>'<i style="--tile:'+tile(i)+'"></i>').join('')
 }
 function makeCards(reveal=false){
  const list=group(clip.project)
  $('versions').textContent=list.length
+ $('ver').title=clip.version+' · '+clip.title+' · 选择剪辑版本'
  const rail=$('cards'),left=rail.scrollLeft
- rail.innerHTML=list.map(c=>'<button class="card '+(c.id===clip.id?'selected':'')+'" data-id="'+c.id+'" title="'+esc(c.title)+'"><span class="thumb"><img src="/cover/'+c.id+'" alt=""><span class="badge">'+esc(c.version)+'</span><small>'+stamp(c.end,false)+'</small></span><span class="caption"><span class="truncate">'+esc(c.title)+'</span>'+ico('bubble')+'<small>'+data.notes.filter(n=>n.clip===c.id).length+'</small></span></button>').join('')
+ rail.innerHTML=list.map(c=>'<button class="card '+(c.id===clip.id?'selected':'')+'" data-id="'+c.id+'" title="'+esc(c.title)+'"><span class="thumb"><img src="/cover/'+c.id+'" alt=""><span class="badge">'+esc(c.version)+'</span><small>'+stamp(c.end,false)+'</small></span><span class="caption"><span class="truncate">'+esc(c.title.replace(/^(?:第[^·]{1,12}集成片\s*·\s*)?V\d+\s+/i,'')||c.title)+'</span>'+ico('bubble')+'<small>'+data.notes.filter(n=>n.clip===c.id).length+'</small></span></button>').join('')
  rail.querySelectorAll('button').forEach(b=>b.onclick=()=>switchClip(b.dataset.id))
  rail.scrollLeft=left
  if(reveal){
@@ -754,6 +761,7 @@ new ResizeObserver(arrows).observe($('cards'))
 for(const [id,dir] of [['back',-1],['forward',1]])$(id).onclick=()=>$('cards').scrollBy({left:dir*$('cards').clientWidth*.85,behavior:'smooth'})
 async function switchClip(id){
  if(!id||id===clip?.id||!canSwitch())return
+ closeDrawer()
  const next=data.clips.find(c=>c.id===id)
  if(!next)return
  stopListening()
@@ -774,7 +782,7 @@ async function switchClip(id){
   clearStill();clearTimeout(resumeTimer);resetMotion();resetSound()
   clip=next;idx=meta;shot=-1;frame=i;activeNote=null;openOnly=false
   reset()
-  $('project').textContent=clip.project;$('version').textContent=clip.version;$('title').textContent=clip.title
+  $('project').textContent=folderLabel(clip.project);$('version').textContent=clip.version;$('title').textContent=clip.title
   $('end').textContent=' / '+stamp(clip.end)
   $('total').textContent=clip.shotCount
   $('meta').textContent=clip.width+' × '+clip.height+'   ·   '+clip.fps+' fps'
@@ -801,7 +809,7 @@ function highlight(){
  const rows=$('list').children
  for(let i=0;i<rows.length;i++)rows[i].classList.toggle('selected',i===shot)
  const el=rows[shot]
- if(el){const list=$('list'),y=el.offsetTop-list.offsetTop;if(y<list.scrollTop||y+el.offsetHeight>list.scrollTop+list.clientHeight)list.scrollTop=y-list.clientHeight/2+el.offsetHeight/2}
+ if(el){const list=$('list'),y=el.offsetTop;if(y<list.scrollTop||y+el.offsetHeight>list.scrollTop+list.clientHeight)list.scrollTop=y-list.clientHeight/2+el.offsetHeight/2}
 }
 const empty='<svg viewBox="0 0 100 78" fill="none"><g stroke="#555963" stroke-width="2"><path d="M33 38q0-8 8-8h32q8 0 8 8v14q0 8-8 8v9L61 60H41q-8 0-8-8z" fill="#25272c"/><path d="M16 23q0-8 8-8h33q8 0 8 8v17q0 8-8 8H37L24 58V48q-8 0-8-8z" fill="#31343a"/></g><path stroke="#ffc366" stroke-width="2.6" stroke-linecap="round" d="M29 28h22M29 36h13M74 18l4-6m1 12 7-2M15 60l-3 4"/></svg>'
 let dispatching=false
@@ -1120,10 +1128,13 @@ function render(){
  $('marks').innerHTML=ns.map(n=>'<button class="'+n.status+(n.track==='audio'?' audio':'')+'" data-id="'+n.id+'" title="'+n.timecode+' · '+esc(n.text)+'"></button>').join('')
  Array.from($('marks').children).forEach((b,i)=>{b.style.left=100*ns[i].frame/Math.max(1,clip.count-1)+'%';b.onclick=()=>jump(ns[i])})
  if(tab==='shots'){
-  list.innerHTML=idx.shots.map(([f,name],i)=>'<button class="shotrow"><i style="'+sprite(i+16)+'"></i><span>'+pad(i+1)+'　'+esc(name||'自动估计切点')+'<small>'+stamp(idx.times[f])+'　F'+pad(f,4)+'</small></span></button>').join('')
+  if(list.dataset.shotsFor===clip.id&&list.children.length===idx.shots.length){highlight();return}
+  list.dataset.shotsFor=clip.id
+  list.innerHTML=idx.shots.map(([f,name],i)=>'<button class="shotrow"><i style="background:'+tile(i+16)+'"></i><span>'+'镜头 '+pad(i+1)+(name?' · '+esc(name):clip.kind==='自动估计'?' · 估计切点':'')+'<small>'+stamp(idx.times[f])+'　F'+pad(f,4)+'</small></span></button>').join('')
   Array.from(list.children).forEach((r,i)=>r.onclick=()=>seek(idx.shots[i][0]))
   highlight();return
  }
+ delete list.dataset.shotsFor
  list.replaceChildren()
  const visible=ns.filter(n=>!openOnly||n.status==='open')
  if(!visible.length)list.innerHTML='<div class="empty">'+empty+'<strong>'+(openOnly?'没有待处理的批注':'还没有批注')+'</strong><span>'+(openOnly?'点击右上角筛选，查看全部批注':'暂停画面，按 C 给这一帧写批注')+'</span></div>'
@@ -1161,6 +1172,7 @@ function render(){
  }
 }
 function jump(n){
+ showNotes(true)
  modeRequest++;loadingAudio=false
  if(!box.value.trim()&&!point&&!edit){
   pick=false
@@ -1173,7 +1185,7 @@ function jump(n){
  if(tab!=='notes'||openOnly&&n.status==='done'){tab='notes';openOnly=false;render()}
  $('n'+n.id)?.scrollIntoView({block:'nearest'})
 }
-$('shots').onclick=$('where').onclick=()=>{if(clip){wide(false);tab='shots';render()}}
+$('shots').onclick=$('where').onclick=()=>{if(clip){showNotes(true);wide(false);tab='shots';render()}}
 $('comments').onclick=()=>{if(clip){tab='notes';render()}}
 $('filter').onclick=()=>{if(clip){openOnly=!openOnly;render()}}
 function reset(){
@@ -1184,7 +1196,7 @@ function focusNote(){
  firstPlay=false
  if(!idx)return
  if(listening&&!audioRange&&anchor===null){stopAtSound();chooseAudio(frame,frame)}
- wide(false);freeze();box.focus()
+ showNotes(true);wide(false);freeze();box.focus()
 }
 box.onfocus=()=>{if(idx){firstPlay=false;if(listening&&!audioRange&&anchor===null){stopAtSound();chooseAudio(frame,frame)}freeze();if(anchor===null)anchor=frame;drawAnchor()}}
 box.oninput=()=>{if(idx&&anchor===null){freeze();anchor=frame;drawAnchor()}}
@@ -1219,6 +1231,7 @@ function sync(){
   const visual=JSON.stringify(d.notes)!==JSON.stringify(data.notes)||JSON.stringify(d.clips)!==JSON.stringify(data.clips)||
      active(currentJob())!==active(d.jobs?.[clip?.id])
   data=d
+  renderFolders()
   observeJobs()
   if(clip&&visual){
    const scroll=$('list').scrollTop
@@ -1226,7 +1239,6 @@ function sync(){
    if(tab==='notes')$('list').scrollTop=scroll
   }else if(clip)renderDispatch()
   else if(started){
-   folderRows($('folderList'))
    if(folder&&!changing&&!uploading&&!modal.open&&group(folder).length)await openFolder(folder)
   }
  })
@@ -1260,7 +1272,7 @@ let folder='',changing=false,uploading=false,started=false
 function hasDraft(){return !!(box.value.trim()||edit||point||pick)}
 function canSwitch(){
  if(loading||changing||uploading||submitting||dispatching)return false
- if(hasDraft()){say('请先保存或取消当前批注，草稿仍在原处');return false}
+ if(hasDraft()){closeDrawer();showNotes(true);wide(false);say('请先保存或取消当前批注，草稿仍在原处');return false}
  return true
 }
 window.addEventListener('beforeunload',e=>{
@@ -1281,7 +1293,9 @@ function folderScreen(empty){
  document.querySelector('.stage').hidden=empty
  document.querySelector('.shelf').hidden=empty
  $('emptyFolder').hidden=!empty
- $('project').textContent=folder||'选择项目夹'
+ $('ver').hidden=$('notesToggle').hidden=empty
+ $('project').textContent=folderLabel(folder)||'选择项目夹'
+ renderFolders()
  $('projects').title=folder?folder+' · 切换项目夹':'切换项目夹'
 }
 function emptyFolder(name){
@@ -1300,14 +1314,13 @@ function emptyFolder(name){
  if($('export'))$('export').disabled=true
  $('submitReview').disabled=true
  folderScreen(true)
- folderRows($('folderList'))
  $('emptyTitle').textContent=name||'选择或新建项目夹'
  $('emptyHelp').textContent=name?'还没有视频。添加第一版后，画面和批注会显示在这里。':'每集一个项目夹，分别保存剪辑版本和批注。'
  $('firstVideo').innerHTML=ico('plus')+(name?'添加第一版视频':'新建项目夹')
  $('firstVideo').onclick=()=>$(name?'import':'newFolder').click()
  const url=new URL(location.href)
  url.searchParams.delete('frame');url.searchParams.delete('player')
- const item=data.folders.find(f=>f.name===name)
+ const item=allFolders().find(f=>f.name===name)
  url.hash=item?'folder-'+item.id:''
  history.replaceState(null,'',url)
 }
@@ -1327,6 +1340,7 @@ async function openFolder(name){
  }
 }
 async function chooseFolder(name,preferred){
+ closeDrawer()
  if(!canSwitch())return
  changing=true
  try{
@@ -1341,6 +1355,7 @@ async function chooseFolder(name,preferred){
 }
 function createFolder(){
  if(!canSwitch())return
+ closeDrawer()
  popup('新建项目夹','<form id="createFolder"><label>项目夹名称<input id="folderName" required maxlength="120" placeholder="例如 第四集 · 初夏" autocomplete="off"></label><p>可以先建空项目夹，稍后再添加视频。同名项目夹会直接打开。</p><div class="bar"><span class="push"></span><button class="gold">创建并打开</button></div></form>')
  $('folderName').focus()
  $('createFolder').onsubmit=e=>{
@@ -1378,6 +1393,7 @@ $('import').onclick=()=>{
  if(!canSwitch())return
  popup('添加视频','<label>视频文件<input id="file" type="file" accept="video/*,.mkv,.mov,.m4v"></label><label>所属项目夹<select id="dest"><option value="">新建项目夹</option>'+projects().map(p=>'<option value="'+esc(p)+'">'+esc(p)+'</option>').join('')+'</select></label><input id="name" maxlength="120" placeholder="项目名称，默认使用文件名"><p id="message">将视频复制到本机「待审视频」文件夹。添加到已有项目会生成新版本，保留旧版批注。</p><div class="bar"><span class="push"></span><button class="gold" id="upload">开始添加</button></div>')
  $('dest').onchange=()=>$('name').hidden=!!$('dest').value
+ if(folder&&!projects().includes(folder))$('dest').add(new Option(folder+'（添加后恢复）',folder))
  $('dest').value=folder
  $('dest').onchange()
  $('upload').onclick=async()=>{
@@ -1396,7 +1412,7 @@ $('import').onclick=()=>{
  }
 }
 document.addEventListener('keydown',e=>{
- if(modal.open||e.isComposing||!idx)return
+ if(modal.open||document.querySelector('dialog[open]')||e.isComposing||!idx||!$('folderMenu').hidden)return
  if(e.target===box){
   if(e.key==='Enter'&&(e.metaKey||e.ctrlKey)){e.preventDefault();$('send').click()}
   if(e.key==='Escape'){if(!leaveAudio())box.blur();e.preventDefault()}
@@ -1418,7 +1434,7 @@ document.addEventListener('keydown',e=>{
 window.addEventListener('hashchange',async e=>{
  const hash=location.hash.slice(1)
  const direct=data.clips.find(c=>c.id===hash)
- const name=hash?data.folders.find(f=>'folder-'+f.id===hash)?.name:data.home
+ const name=hash?allFolders().find(f=>'folder-'+f.id===hash)?.name:data.home
  if(!canSwitch()||modal.open||(!direct&&!name)){
   history.replaceState(null,'',e.oldURL)
   return
@@ -1435,13 +1451,14 @@ async function start(){
  notificationSetting('status')
  const hash=location.hash.slice(1)
  const direct=data.clips.find(c=>c.id===hash)
- const name=hash?data.folders.find(f=>'folder-'+f.id===hash)?.name:data.home
+ const name=hash?allFolders().find(f=>'folder-'+f.id===hash)?.name:data.home
  if(direct)await switchClip(direct.id)
  else{
-  await openFolder(name||(!hash&&projects().length===1?projects()[0]:''))
+  await openFolder(name||(!hash&&!data.trash?.length&&projects().length===1?projects()[0]:''))
   if(hash&&!name)say('没有找到链接中的项目夹或版本，请从列表选择')
  }
  started=true
  subscribe()
 }
+initWorkspace()
 start().catch(e=>say(e.message))

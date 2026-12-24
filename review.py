@@ -14,19 +14,34 @@ def folders(clips):
     # Older libraries remain untouched. A folder can exist before the first clip.
     saved=read(FOLDERS, {})
     names=dict.fromkeys(saved.get('names',[])+[c['project'] for c in clips])
-    return dict(home=saved.get('home',''),folders=[dict(name=n,id=folder_id(n)) for n in names])
+    trash=list(dict.fromkeys(saved.get('trash',[])))
+    hidden=set(trash)
+    def entry(n):
+        return dict(name=n,id=folder_id(n))
+    return dict(home=saved.get('home',''),folders=[entry(n) for n in names if n not in hidden],
+                trash=[entry(n) for n in trash if n in names])
 
-def select_folder(name):
-    if not isinstance(name,str) or not name.strip():
-        raise ValueError('请输入项目夹名称')
+def select_folder(name,action='open'):
+    if not isinstance(name,str) or not name.strip() or action not in ('open','trash','restore'):
+        raise ValueError('请选择有效的项目夹')
     name=name.strip()
     with lock('folders'):
-        existing={f['name'] for f in folders(read(LIB,[]))['folders']}
-        if name not in existing and (len(name)>120 or not name.isprintable()):
-            raise ValueError('请使用 120 字以内的单行项目名')
         saved=read(FOLDERS,{})
-        names=list(dict.fromkeys([name]+saved.get('names',[])))
-        write(FOLDERS,dict(home=name,names=names))
+        names=list(dict.fromkeys(saved.get('names',[])+[c['project'] for c in read(LIB,[])]))
+        trash=list(dict.fromkeys(saved.get('trash',[])))
+        if name not in names:
+            if action!='open' or len(name)>120 or not name.isprintable():
+                raise ValueError('请选择已有项目夹或输入 120 字以内的单行项目名')
+            names.insert(0,name)
+        if action=='trash':
+            if name not in trash:trash.insert(0,name)
+            if saved.get('home')==name:saved['home']=''
+        else:
+            if name in trash:trash.remove(name)
+            if action=='open':saved['home']=name
+        # Only the folder index changes. Direct links, originals and notes stay valid.
+        saved.update(names=names,trash=trash)
+        write(FOLDERS,saved)
     return dict(name=name,id=folder_id(name))
 
 def now():return datetime.datetime.now().astimezone().isoformat(timespec='milliseconds')
@@ -319,7 +334,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 import reminders
                 return self.reply(reminders.configure(data.get('action')))
             if path=='/decision':return self.reply(dispatch.decide(data))
-            if path=='/folder':return self.reply(select_folder(data.get('name')))
+            if path=='/folder':return self.reply(select_folder(data.get('name'),data.get('action','open')))
             if path=='/chatgpt':
                 return self.reply(PANEL.send(chatgpt_review(data['clip'],data.get('revisions',{}))))
             if path=='/submit':return self.reply(dispatch.submit(data),202)
@@ -348,7 +363,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         m=re.fullmatch('/export/([a-f0-9]{20})[.]zip',path)
         if m:
             return self.reply(export(m.group(1),urllib.parse.urlsplit(self.path).query=='frames=1'),mime='application/zip')
-        if path in ('/','/board.js','/style.css','/logo.svg'):
+        if path in ('/appearance.js','/appearance.css'):
+            mime='text/javascript' if path.endswith('.js') else 'text/css'
+            return self.reply((BASE/'extension'/path[1:]).read_bytes(),mime=mime+'; charset=utf-8')
+        if path in ('/','/board.js','/workspace.js','/style.css','/logo.svg'):
             file='index.html' if path=='/' else path[1:]
             mime={'html':'text/html; charset=utf-8','js':'text/javascript; charset=utf-8','css':'text/css; charset=utf-8','svg':'image/svg+xml'}[file.split('.')[-1]]
             return self.reply((BASE/'web'/file).read_bytes(),mime=mime)

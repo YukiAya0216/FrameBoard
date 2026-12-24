@@ -23,6 +23,7 @@ def populate(resources):
         ff.chmod(0o755)
     board=resources/'Board'
     (board/'web').mkdir(parents=True)
+    (board/'extension').mkdir()
     for item in APP:
         if item not in ('Start.cmd','launch.py','deps.lock'):
             shutil.copyfile(BASE/item, board/item)

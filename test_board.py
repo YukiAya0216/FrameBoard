@@ -86,7 +86,8 @@ def test():
                 return json.loads(request(*args, **kwargs))
 
             assert api('/state')['clips'] == []
-            assert b'board.js' in request('/')
+            for asset in ['board.js','workspace.js','appearance.js','appearance.css','style.css']:
+                assert asset.encode() in request('/') and request('/'+asset)
             for bad in ['', '  ', 'a\nb', 'a'*121, None]:
                 try:
                     api('/folder',dict(name=bad))
@@ -176,6 +177,15 @@ def test():
             assert bundle['project']==clip['project']=='第二集'
             # One source path can be shared without moving or reassigning its notes.
             original=media.LIB.read_bytes()
+            # Recovery uses only the folder index, including for a project with notes.
+            saved_notes=media.DB.read_bytes()
+            api('/folder',dict(name='第二集',action='trash'))
+            hidden=api('/state')
+            assert hidden['folders']==[] and hidden['trash']==[folder] and hidden['home']==''
+            assert api('/index/'+cid)['times'][36]==1500000
+            api('/folder',dict(name='第二集',action='restore'))
+            assert api('/state')['folders']==[folder] and api('/state')['trash']==[]
+            assert media.DB.read_bytes()==saved_notes
             api('/folder',dict(name='第三集'))
             assert original==media.LIB.read_bytes() and api('/state')['notes']==[note]
             other=media.add(clip['path'],'第三集')

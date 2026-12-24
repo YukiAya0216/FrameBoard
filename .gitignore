@@ -44,3 +44,7 @@
 
 !/test_playback.py
 !/test_playback.cjs
+
+!/web/workspace.js
+!/extension/appearance.css
+!/extension/appearance.js

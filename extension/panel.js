@@ -34,13 +34,15 @@ function store(action,key,value) {
   })
 }
 let folder='', opening=false
+const discarded=()=>JSON.parse(localStorage.panelTrash||'[]')
 function folderNames(rows) {
-  return [...new Set(['', ...JSON.parse(localStorage.panelFolders || '[]'), ...rows.map(r=>r.folder||'')])]
+  return [...new Set(['', ...JSON.parse(localStorage.panelFolders || '[]'), ...rows.map(r=>r.folder||'')])].filter(n=>!discarded().includes(n))
 }
 function remember(name) {
   folder=name
   localStorage.panelFolder=name
   if (name) {
+    if (discarded().includes(name)) localStorage.panelTrash=JSON.stringify(discarded().filter(n=>n!==name))
     const saved=JSON.parse(localStorage.panelFolders || '[]')
     if (!saved.includes(name)) localStorage.panelFolders=JSON.stringify([...saved,name])
   }
@@ -56,7 +58,7 @@ async function library() {
   $('library').hidden = !visible.length
   return visible
 }
-async function enterFolder(name) {
+async function enterFolder(name,key) {
   $('folders').value=folder
   if (!db || !canLeave()) return
   opening=true
@@ -64,7 +66,11 @@ async function enterFolder(name) {
     remember(name)
     switchProject(null)
     const rows=await library()
-    if (rows.length) switchProject(await store('get',rows[0].key))
+    if (rows.length) {
+      const target=rows.find(r=>r.key===key)||rows[0]
+      const record=await store('get',target.key)
+      if (!note.value.trim() && record && (record.folder||'')===name) switchProject(record)
+    }
   } catch { tell('项目夹读取失败，请重新打开侧栏。') }
   finally { opening=false }
 }
@@ -455,7 +461,7 @@ openDB.onsuccess = async () => {
   db = openDB.result
   if (!project && !opening) await enterFolder(localStorage.panelFolder||'')
   else await library()
-  $('newFolder').disabled=$('folders').disabled=false
+  $('browse').disabled=$('newFolder').disabled=$('folders').disabled=false
 }
 openDB.onerror = () => tell('本机记录不可用，关闭侧栏前请保存图文。')
 
@@ -471,11 +477,11 @@ async function receive(port,ack) {
   if (!res.ok) return false
   const data = await res.json()
   if (data.ready) return true
-  if (!connected || !data.review || !data.id || !db || !canLeave() || !$('folderForm').hidden) return false
+  if ($('browser').open || !connected || !data.review || !data.id || !db || !canLeave() || !$('folderForm').hidden) return false
   const incoming = parseReview(data.review)
   incoming.key = 'received-'+data.id
   await store('put',incoming.key,incoming)
-  if (connected && canLeave() && $('folderForm').hidden) switchProject(incoming)
+  if (!$('browser').open && connected && canLeave() && $('folderForm').hidden) switchProject(incoming)
   await library()
   tell('已收到 '+incoming.notes.length+' 条桌面批注。请勾选要带入当前对话的内容。')
   await receive(port,data.id)
@@ -518,3 +524,73 @@ $('connect').onclick = async () => {
 chrome.permissions.onRemoved.addListener(p=>{ if (p.origins?.includes(localAccess.origins[0])) connection(false) })
 chrome.permissions.contains(localAccess).then(connection)
 setInterval(poll,2000)
+
+// Folder removal never deletes IndexedDB records. Keep the default folder accessible.
+$('closeBrowser').onclick=()=>$('browser').close()
+$('browser').onkeydown=e=>e.stopPropagation()
+$('browse').onclick=async()=>{
+  if (!db || !canLeave()) return
+  const rows=(await store('list')).sort((a,b)=>b.updated-a.updated)
+  const dialog=$('browser'), input=$('query')
+  const display=n=>n||'默认项目夹'
+  function open(name,key) {
+    dialog.close()
+    if (!canLeave() || name===folder && (!key || key===project?.key)) return
+    enterFolder(name,key)
+  }
+  async function archive(name) {
+    if (!name || !canLeave() || !confirm('将「'+name+'」移至最近删除？原片和批注保留，可以恢复。')) return
+    localStorage.panelTrash=JSON.stringify([...new Set([name,...discarded()])])
+    if (name===folder) {
+      remember('')
+      switchProject(null)
+    }
+    refresh()
+    await library()
+  }
+  function refresh() {
+    const q=input.value.trim().toLowerCase(), list=$('matches'), recent=$('recent')
+    list.replaceChildren()
+    recent.replaceChildren()
+    for (const name of folderNames(rows)) {
+      const entries=rows.filter(r=>(r.folder||'')===name)
+      const hits=entries.filter(r=>r.name.toLowerCase().includes(q))
+      if (!display(name).toLowerCase().includes(q) && !hits.length) continue
+      const row=element('div'), pick=element('button',display(name)+' · '+entries.length)
+      row.className='row'
+      pick.className=name===folder?'current':''
+      pick.onclick=()=>open(name)
+      row.append(pick)
+      if (name) {
+        const remove=element('button','删除')
+        remove.className='lite'
+        remove.onclick=()=>archive(name)
+        row.oncontextmenu=e=>{e.preventDefault();archive(name)}
+        row.append(remove)
+      }
+      list.append(row)
+      if (q) for (const r of hits) {
+        const b=element('button',r.name)
+        b.className='record'
+        b.onclick=()=>open(name,r.key)
+        list.append(b)
+      }
+    }
+    if (!list.children.length) list.textContent='没有匹配的记录'
+    if (discarded().length) recent.append(element('strong','最近删除'))
+    for (const name of discarded()) {
+      const b=element('button','恢复 · '+name)
+      b.onclick=async()=>{
+        localStorage.panelTrash=JSON.stringify(discarded().filter(n=>n!==name))
+        refresh()
+        await library()
+      }
+      recent.append(b)
+    }
+  }
+  input.value=''
+  input.oninput=refresh
+  refresh()
+  dialog.showModal()
+  input.focus()
+}

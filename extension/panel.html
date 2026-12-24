@@ -2,8 +2,9 @@
 <html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>帧记 · ChatGPT 审片</title>
 <link href="panel.css" rel="stylesheet">
+<link href="appearance.css" rel="stylesheet">
 <body>
-<header><img src="icon.png" width="26" height="26" alt=""><b>帧记</b><span>审片侧栏</span><button id="pick">打开文件</button></header>
+<header><svg class="mark" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" fill="none"><rect width="40" height="40" rx="11" fill="var(--brand)"/><path d="M16 9h-4a3 3 0 0 0-3 3v16a3 3 0 0 0 3 3h4m8 0h4a3 3 0 0 0 3-3V12a3 3 0 0 0-3-3h-4" stroke="var(--onBrand)" stroke-width="2.7" stroke-linecap="round"/><path d="M16 15a1.4 1.4 0 0 1 2.1-1.2l8 5a1.4 1.4 0 0 1 0 2.4l-8 5A1.4 1.4 0 0 1 16 25Z" fill="var(--onBrand)"/></svg><b>帧记</b><span>审片侧栏</span><button id="quickTheme" class="lite" title="外观设置" aria-label="外观设置"></button><button id="pick">打开文件</button></header>
 <input type="file" id="input" hidden accept="video/*,.frameboard.json,.json">
 <div id="connection" class="row"><small id="desktop">桌面版未连接</small><button id="connect" class="lite">连接桌面版</button></div>
 <main>
@@ -14,7 +15,7 @@
   <a id="changes" target="_blank" rel="noopener noreferrer">查看更新</a>
 </section>
 <div class="row folders">
- <label for="folders">项目夹</label><select id="folders" disabled><option value="">默认项目夹</option></select>
+ <button id="browse" class="lite" title="项目夹与搜索" disabled>项目夹 ▾</button><select aria-label="当前项目夹" id="folders" disabled><option value="">默认项目夹</option></select>
  <button id="newFolder" class="lite" disabled>＋ 新建项目夹</button>
 </div>
 <form class="row folders" id="folderForm" hidden>
@@ -22,7 +23,7 @@
  <button class="gold">打开</button><button type="button" class="lite" id="cancelFolder">取消</button>
 </form>
 <section id="welcome">
-  <div class="film"><img src="icon.png" width="56" height="56" alt=""></div>
+  <div class="film"><svg class="mark" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" fill="none"><rect width="40" height="40" rx="11" fill="var(--brand)"/><path d="M16 9h-4a3 3 0 0 0-3 3v16a3 3 0 0 0 3 3h4m8 0h4a3 3 0 0 0 3-3V12a3 3 0 0 0-3-3h-4" stroke="var(--onBrand)" stroke-width="2.7" stroke-linecap="round"/><path d="M16 15a1.4 1.4 0 0 1 2.1-1.2l8 5a1.4 1.4 0 0 1 0 2.4l-8 5A1.4 1.4 0 0 1 16 25Z" fill="var(--onBrand)"/></svg></div>
   <h2 id="welcomeTitle">把这一帧带进对话</h2>
   <p>拖入本机视频，或点上方「连接桌面版」<br>直接接收批注和帧图</p>
   <button class="gold" id="start">选择视频或审片单</button>
@@ -77,5 +78,10 @@
 <details id="backup" hidden><summary>手动添加图文</summary>
 <textarea readonly id="prompt" aria-label="可复制的审片文字" rows="4"></textarea><div id="pictures"></div></details>
 </footer>
-<script defer src="composer.js"></script><script defer src="panel.js"></script><script defer src="sound.js"></script><script defer src="updates.js"></script>
+<dialog id="browser">
+<div class="row"><h2>项目夹</h2><button class="lite" id="closeBrowser">关闭</button></div>
+<input type="search" id="query" placeholder="搜索项目夹或夹内记录" aria-label="搜索项目夹或夹内记录">
+<div id="matches"></div><div id="recent"></div>
+</dialog>
+<script defer src="appearance.js"></script><script defer src="composer.js"></script><script defer src="panel.js"></script><script defer src="sound.js"></script><script defer src="updates.js"></script>
 </body></html>

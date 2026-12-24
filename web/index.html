@@ -2,18 +2,31 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="application-version" content="0.5.1-preview.14">
+<meta name="application-version" content="0.6.0-preview.15">
 <title>帧记 · 私人审片板</title>
 <link rel="icon" href="/logo.svg"><link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/appearance.css">
+<script defer src="/appearance.js"></script>
+<script defer src="/workspace.js"></script>
 <script defer src="/board.js"></script>
 </head>
 <body>
+<nav id="navleft" aria-label="项目夹">
+<div class="bar"><div class="brand"><svg class="mark" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" fill="none"><rect width="40" height="40" rx="11" fill="var(--brand)"/><path d="M16 9h-4a3 3 0 0 0-3 3v16a3 3 0 0 0 3 3h4m8 0h4a3 3 0 0 0 3-3V12a3 3 0 0 0-3-3h-4" stroke="var(--onBrand)" stroke-width="2.7" stroke-linecap="round"/><path d="M16 15a1.4 1.4 0 0 1 2.1-1.2l8 5a1.4 1.4 0 0 1 0 2.4l-8 5A1.4 1.4 0 0 1 16 25Z" fill="var(--onBrand)"/></svg>帧记</div><span class="push"></span><button class="plain" id="hideNav" title="收起项目夹" aria-label="收起项目夹"><b data-icon="panel"></b></button></div>
+<button id="newFolder" class="small" aria-haspopup="dialog"><b data-icon="new"></b>新建项目夹</button>
+<button id="search"><b data-icon="search"></b>搜索版本</button>
+<h2>项目夹</h2><div id="folderList"></div>
+<button id="trash" hidden><b data-icon="trash"></b>最近删除<small></small></button>
+<div class="push"></div><button id="themeOpen">外观</button><span id="local"><i></i>本机存储</span>
+</nav>
+<button id="scrim" aria-label="收起项目夹" hidden></button>
+<div id="work">
 <header><div class="wrap bar">
-<div class="brand"><img src="/logo.svg" width="32" height="32" alt="">帧记</div><i class="sep"></i>
+<button id="showNav" class="plain" title="展开项目夹" aria-label="展开项目夹"><b data-icon="panel"></b></button>
 <button id="projects" class="plain" aria-haspopup="dialog" title="切换项目夹"><b data-icon="folder"></b><span id="project">选择项目夹</span><b data-icon="down"></b></button>
-<button id="newFolder" class="small" aria-haspopup="dialog"><b data-icon="plus"></b>新建项目夹</button>
-<span class="push"></span><span id="local"><i></i>本机存储</span><button id="running" class="plain small" hidden></button><button id="bell" class="plain" title="任务与通知" aria-label="任务与通知"><b data-icon="bell"></b><span id="unread" hidden></span></button><button class="plain" id="help" title="快捷键与听写" aria-label="快捷键与听写"><b data-icon="keys"></b></button>
-<button id="export" class="plain" disabled>导出批注</button><button id="import"><b data-icon="plus"></b>添加视频</button>
+<button id="ver" hidden title="选择剪辑版本"><span id="version"></span><b data-icon="down"></b></button><span class="push"></span><button id="running" class="plain small" hidden></button><button id="bell" class="plain" title="任务与通知" aria-label="任务与通知"><b data-icon="bell"></b><span id="unread" hidden></span></button><button class="plain" id="help" title="快捷键与听写" aria-label="快捷键与听写"><b data-icon="keys"></b></button>
+<button id="export" title="导出批注" aria-label="导出批注" class="plain" disabled><b data-icon="download"></b><span>导出批注</span></button><button class="plain" id="quickTheme" title="外观设置" aria-label="外观设置"></button><button class="plain" id="notesToggle" hidden aria-label="切换批注栏" title="切换批注栏"><b data-icon="bubble"></b></button>
+<button id="import" title="添加视频" aria-label="添加视频"><b data-icon="plus"></b>添加视频</button>
 </div></header>
 <main class="wrap">
 <div id="decision" hidden class="bar">
@@ -21,7 +34,7 @@
 <button id="revise">需要再改</button><button id="approve" class="gold">验收通过</button>
 </div>
 <section id="emptyFolder" hidden>
-<nav aria-label="项目夹"><h2>项目夹</h2><div id="folderList"></div></nav>
+
 <div class="startFolder">
 <b data-icon="folder"></b><h1 id="emptyTitle"></h1>
 <p id="emptyHelp"></p>
@@ -35,7 +48,7 @@
 <div id="motion" hidden aria-hidden="true"><div id="crop"></div></div>
 <img id="pausedFrame" alt="" draggable="false" hidden>
 <div id="pin"></div><div id="hint">点选画面中的问题位置</div>
-<div id="tag"><strong id="version"></strong><span id="title"></span></div>
+<div id="tag"><span id="title"></span></div>
 <div id="notice" hidden></div>
 </div>
 <div class="controls">
@@ -67,6 +80,9 @@
  <audio id="audition" preload="none"></audio>
 </div>
 <div class="foot"><button id="where" class="plain" title="查看镜头目录"><b data-icon="film"></b><span id="shot"></span><b data-icon="right"></b></button><span class="push"></span><button id="trackToggle" class="small plain" aria-expanded="false" aria-controls="soundTrack" title="展开音频波形，单听和批注"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M2 8v4m4-8v12m4-15v18m4-13v8m4-6v4"/></svg>音轨</button><button id="compat" class="small plain" aria-pressed="false" title="播放黑屏时可切换为本机逐帧解码">兼容播放</button><span id="meta"></span></div>
+<section class="shelf" hidden><div class="bar">
+<h2>剪辑版本</h2><span id="versions"></span><span class="push"></span><button class="plain small" id="allVersions">全部版本<b data-icon="down"></b></button><button class="arrow" id="back" aria-label="向左滚动"><b data-icon="left"></b></button><button class="arrow" id="forward" aria-label="向右滚动"><b data-icon="right"></b></button>
+</div><div id="cards"></div></section>
 </section>
 <aside>
 <div class="tabs"><button id="comments" class="active"><b data-icon="bubble"></b>批注 <span id="count">0</span></button>
@@ -92,10 +108,8 @@
 </div>
 </aside>
 </div>
-<section class="shelf" hidden><div class="bar">
-<h2>剪辑版本</h2><span id="versions"></span><span class="push"></span><button class="arrow" id="back" aria-label="向左滚动"><b data-icon="left"></b></button><button class="arrow" id="forward" aria-label="向右滚动"><b data-icon="right"></b></button>
-</div><div id="cards"></div></section>
-</main>
+</main></div>
+<div id="folderMenu" role="menu" hidden><button id="trashFolder" role="menuitem"><b data-icon="trash"></b>删除项目夹</button></div>
 <dialog id="modal"><div class="bar"><h2 id="heading"></h2><span class="push"></span><button id="close" class="plain" aria-label="关闭"><b data-icon="close"></b></button></div><div id="inside"></div></dialog>
 <section id="alertBox" role="status" aria-live="polite" hidden>
 <div class="bar"><strong id="alertTitle"></strong><span class="push"></span><button class="plain" id="alertClose" aria-label="关闭提醒"><b data-icon="close"></b></button></div>

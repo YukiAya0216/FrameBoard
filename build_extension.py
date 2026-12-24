@@ -8,7 +8,7 @@ import re
 import zipfile
 
 ROOT = Path(__file__).resolve().parent
-FILES = ('manifest.json','worker.js','panel.html','panel.css','panel.js','sound.js','updates.js','composer.js','icon.png','使用说明.md')
+FILES = ('manifest.json','appearance.js','appearance.css','worker.js','panel.html','panel.css','panel.js','sound.js','updates.js','composer.js','icon.png','使用说明.md')
 
 def build():
     manifest = json.loads((ROOT/'extension/manifest.json').read_text(encoding='utf-8'))

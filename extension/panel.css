@@ -75,3 +75,35 @@ article time{white-space:normal;overflow-wrap:anywhere}
 #folderName{font:inherit;cursor:text;background:#191b20;color:inherit;border:1px solid var(--line);border-radius:8px;padding:8px}
 #newFolder{color:var(--gold)}
 #welcomeTitle{overflow-wrap:anywhere;padding:0 12px}
+
+/* Keep folder management in a drawer-sized dialog in the narrow Chrome panel. */
+header,#connection,footer{background:color-mix(in srgb,var(--text) 4%,var(--base))}
+.flat :is(header,#connection,footer){background:var(--base)}
+header #pick,#save{margin-left:0;background:var(--primary);color:var(--onPrimary);border:none;border-radius:18px}
+header #quickTheme{display:inline-flex;padding:6px}
+#soundTrack:not([hidden])~.row #save{color:var(--onPrimary)}
+button,textarea,select,#folderName,#welcome,#upgrade,.modes,#browser,#query{background:var(--surface);border-color:var(--line);color:var(--text)}
+.lite,article button{background:transparent}
+article{border-color:var(--line);grid-template-columns:auto 65px minmax(0,1fr) auto}
+#desktop.online{color:var(--success)}
+#pictureMode[aria-pressed=true],#soundMode[aria-pressed=true],#loop[aria-pressed=true]{background:var(--base);color:var(--text);box-shadow:0 1px 3px #0002}
+#soundMode[aria-pressed=true],#loop[aria-pressed=true]{color:var(--teal)}
+#browser{border:1px solid var(--line);border-radius:16px;width:min(94vw,460px);max-height:84dvh;background:var(--base);padding:16px}
+#browser::backdrop{background:#0004}
+#query{cursor:text;width:100%;border:1px solid var(--line);border-radius:8px;padding:10px;margin:12px 0;font:inherit}
+#matches button,#recent button{display:block;text-align:left;background:none;border:0;overflow-wrap:anywhere}
+#matches .row>button:first-child{flex:1;min-width:0;margin-left:0}
+#matches button:hover,#recent button:hover,#matches button.current{background:var(--selected)}
+#matches .record{font-size:12px;color:var(--soft);padding-left:18px}
+#matches .lite{color:var(--warn)}
+#recent:not(:empty){border-top:1px solid var(--line);padding-top:12px;margin-top:12px}
+#recent strong{display:block;font-size:12px;color:var(--soft);margin:0 0 6px 10px}
+@media(max-width:360px){header span{display:none}header{gap:5px}.folders{gap:5px}main{padding-inline:10px}}
+
+.mark{width:24px;height:24px;flex:none}
+.film .mark{width:52px;height:52px}
+#themeBox .row>:last-child{margin-left:0}
+#themeBox #themeClose{margin-left:auto}
+#themeBox button{cursor:pointer}
+#themeBox .palette button{flex:none}
+#themeBox .setting.tight label{color:var(--text)}
