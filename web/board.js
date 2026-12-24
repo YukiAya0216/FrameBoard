@@ -142,7 +142,9 @@ function getSheet(start){
   img.loadMs=img.readyAt-requested
   if(sheets.get(start)!==img||document.hidden||!frameMode||loading)return
   if(!v.paused||buffering)paintMotion()
-  else if(start===sheetStart&&(firstPlay?start===0:frame>=start&&frame<start+12))getSheet(start+12)
+  else if(firstPlay?sheetStart===0:frame>=sheetStart&&frame<sheetStart+12){
+   fillBuffer(firstPlay?0:frame,4)
+  }
  }
  img.onerror=()=>{
   if(sheets.get(start)!==img)return
@@ -157,9 +159,9 @@ function getSheet(start){
  img.src='/motion/'+clip.id+'/'+start
  return img
 }
-// Keep at most the current sheet and three successors. Request in order
+// Keep at most four sheets paused or eight during playback. Request in order
 // to reuse the local decoder. A late sheet must not chase a moving clock.
-function fillBuffer(i,depth=4){
+function fillBuffer(i,depth=8){
  const aligned=sheetStart+Math.floor((i-sheetStart)/12)*12
  sheetStart=sheets.has(aligned)?aligned:i
  for(const k of sheets.keys())if(k<sheetStart||k>=sheetStart+12*depth||(k-sheetStart)%12)dropSheet(k)
@@ -195,9 +197,8 @@ function paintMotion(){
   // before resuming. Never wait indefinitely for speculative images.
   const duration=((idx.times[start+12]??idx.end)-idx.times[i])/1000/speed
   const slow=img.loadMs>duration*.85
-  if((slow||refill)&&performance.now()-img.readyAt<850){
-   const ahead=refill||img.loadMs>duration*1.5?2:1
-   for(let n=1;n<=ahead;n++){
+  if(performance.now()-img.readyAt<(slow||refill?750:315)){
+   for(let n=1;n<=3;n++){
     const next=sheets.get(start+n*12)
     if(!next||next.failed)break
     if(!next.complete||!next.naturalWidth)return
@@ -220,7 +221,7 @@ function primeMotion(){
  if(!frameMode||!idx||document.hidden||buffering)return
  primeTimer=setTimeout(()=>{
   if(!frameMode||!v.paused||buffering||document.hidden||loading)return
-  fillBuffer(firstPlay?0:frame,2)
+  fillBuffer(firstPlay?0:frame,4)
  },100)
 }
 function setFrameMode(enabled){
