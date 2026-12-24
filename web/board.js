@@ -99,7 +99,7 @@ let stillTimer,stillKey='',resumeTimer
 // indexed local images, independent of the browser's video presentation layer.
 const motion=$('motion'),crop=$('crop'),compat=$('compat')
 const sheets=new Map()
-let sheetStart=0,shown=-1,primeTimer,buffering=false
+let sheetStart=0,shown=-1,primeTimer,buffering=false,refill=false
 const playerKey='frameboard.playback'
 const requestedPlayer=new URL(location.href).searchParams.get('player')
 let frameMode=(requestedPlayer||localStorage.getItem(playerKey))==='frames'
@@ -127,11 +127,13 @@ function resetMotion(){
 function getSheet(start){
  if(start>=clip.count)return
  if(sheets.has(start))return sheets.get(start)
- const img=new Image()
+ const img=new Image(),requested=performance.now()
  img.alt=''
  img.draggable=false
  sheets.set(start,img)
  img.onload=()=>{
+  img.readyAt=performance.now()
+  img.loadMs=img.readyAt-requested
   if(sheets.get(start)!==img||document.hidden||!frameMode||loading)return
   if(!v.paused||buffering)paintMotion()
   else if(start===sheetStart&&(firstPlay?start===0:frame>=start&&frame<start+12))getSheet(start+12)
@@ -176,12 +178,27 @@ function paintMotion(){
  if(!img?.complete||!img.naturalWidth){
   if(!buffering){
    buffering=true
+   refill=true
    v.pause()
    playUI()
   }
   return
  }
- if(buffering)startMedia()
+ if(buffering){
+  // When cold decoding is slow or playback ran out, build a small reserve
+  // before resuming. Never wait indefinitely for speculative images.
+  const duration=((idx.times[start+12]??idx.end)-idx.times[i])/1000/speed
+  const slow=img.loadMs>duration*.85
+  if((slow||refill)&&performance.now()-img.readyAt<850){
+   const ahead=refill||img.loadMs>duration*1.5?2:1
+   for(let n=1;n<=ahead;n++){
+    const next=sheets.get(start+n*12)
+    if(!next||next.failed)break
+    if(!next.complete||!next.naturalWidth)return
+   }
+  }
+  startMedia()
+ }
  if(shown===i&&img.parentNode===crop&&!motion.hidden)return
  const offset=i-start
  img.style.left=-(offset%4)*100+'%'
@@ -302,6 +319,7 @@ function toggle(){
  v.playbackRate=speed
  if(!frameMode){startMedia();return}
  clearTimeout(primeTimer)
+ refill=false
  buffering=true
  playUI()
  fillBuffer(frame)
