@@ -1,8 +1,9 @@
 {
   "manifest_version": 3,
   "name": "帧记 · ChatGPT 审片侧栏",
-  "version": "0.2.2",
-  "description": "看本机视频、逐帧标注，将勾选的画面和文字放入当前 ChatGPT 草稿。由你确认发送。",
+  "version": "0.4.0",
+  "version_name": "0.4.0-preview.12",
+  "description": "本机看视频、逐帧标注、选择音频范围，将勾选的画面和文字放入当前 ChatGPT 草稿。由你确认发送。",
   "minimum_chrome_version": "116",
   "permissions": [
     "sidePanel",
@@ -23,7 +24,7 @@
     "default_path": "panel.html"
   },
   "content_security_policy": {
-    "extension_pages": "default-src 'self'; script-src 'self'; object-src 'none'; connect-src http://127.0.0.1:17327 http://127.0.0.1:17337 http://127.0.0.1:17339; img-src 'self' data: blob:; media-src blob:; base-uri 'none'"
+    "extension_pages": "default-src 'self'; script-src 'self'; object-src 'none'; connect-src https://raw.githubusercontent.com http://127.0.0.1:17327 http://127.0.0.1:17337 http://127.0.0.1:17339; img-src 'self' data: blob:; media-src blob:; base-uri 'none'"
   },
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA06KD60OCY9ZUQoQSOTraZJHSooRfMR+Irf6AyyyDQlrul85hll/OMkT3b++4VQCXO/WewexV3uiAb2MSt0fAZfAzxozrlqEVA5CWhsbCftVeTrVF8wE1wOm+LeC9oD2WFoYkmsOWwXyHxUD1x+jCthod9ZJzulySM1lA9KxgRKwxckNASf69ftF/Kz63Ihx/p9Su+iC+5Ix1eUxdUeJO/YYqlgbCF433Oh8SsYdjx3q2noZLOBoWiKeKjNLWXNZ3stiqnm/eQ1NJjjw/N8p5OpfcK8DJsjxnmu9HjNNkehycFLQQH9H3WJLUhyhz+ANGnKFdAQsrfN5k+otuFY3egQIDAQAB",
   "optional_host_permissions": [

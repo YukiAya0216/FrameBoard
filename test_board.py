@@ -169,6 +169,9 @@ def test():
                 assert saved['endFrame']==18 and saved['endUs']==api('/index/'+cid)['times'][19]
                 assert saved['track']=='audio' and saved['endTimecode']=='00:00.792'
                 row=api('/export/'+cid+'.frameboard.json')['notes'][0]
+                assert row['track']=='audio' and row['comment']==sound['text']
+                for field in ('frame','us','endFrame','endUs','endShot','endShotFrame'):
+                    assert row[field]==saved[field]
                 assert '音频' in row['text'] and saved['endTimecode'] in row['text']
                 with zipfile.ZipFile(io.BytesIO(request('/export/'+cid+'.zip'))) as z:
                     assert json.loads(z.read('notes.json'))['notes'][0]['endFrame']==18

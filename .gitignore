@@ -34,7 +34,10 @@
 !/extension/panel.html
 !/extension/panel.css
 !/extension/panel.js
+!/extension/sound.js
+!/extension/updates.js
 !/extension/worker.js
 !/extension/composer.js
 !/extension/icon.png
 !/extension/使用说明.md
+!/test_extension.cjs

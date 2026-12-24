@@ -159,11 +159,15 @@ def chatgpt_review(uid,revisions=None):
             if size>90*1024**2:raise ValueError('画面超过 90 MB，请在侧栏直接打开原视频')
             frames[frame]='data:image/jpeg;base64,'+base64.b64encode(path.read_bytes()).decode('ascii')
         text=n['text']
+        # Older panels read the fallback text. New panels retain the structured range.
+        audio={}
         if n.get('track')=='audio':
+            audio=dict(track='audio',endFrame=n['endFrame'],endUs=n['endUs'],
+                       endShot=n['endShot'],endShotFrame=n['endShotFrame'],comment=text)
             label='音频点' if n['endFrame']==frame else f"音频至 {n['endTimecode']}，末帧 F{n['endFrame']}，镜头 {n['endShot']}"
             text=f'【{label}，未附声音】{text}'
         rows.append(dict(frame=frame,us=n['us'],text=text,point=n['point'],shot=n['shot'],
-                         shotFrame=n['shotFrame'],estimated=n['basis']=='自动估计'))
+                         shotFrame=n['shotFrame'],estimated=n['basis']=='自动估计',**audio))
     return dict(format='frameboard/1',title=clip['project']+' · '+clip['version'],notes=rows,frames=frames)
 
 class Handler(http.server.BaseHTTPRequestHandler):

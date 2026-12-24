@@ -7,6 +7,12 @@
 <input type="file" id="input" hidden accept="video/*,.frameboard.json,.json">
 <div id="connection" class="row"><small id="desktop">桌面版未连接</small><button id="connect" class="lite">连接桌面版</button></div>
 <main>
+<section id="upgrade" hidden>
+  <div class="row"><strong id="release"></strong><button class="lite" id="later">稍后提醒</button></div>
+  <p id="how"></p>
+  <a id="download" target="_blank" rel="noopener noreferrer">下载新版插件</a>
+  <a id="changes" target="_blank" rel="noopener noreferrer">查看更新</a>
+</section>
 <section id="welcome">
   <div class="film"><img src="icon.png" width="56" height="56" alt=""></div>
   <h2>把这一帧带进对话</h2>
@@ -22,6 +28,19 @@
       <button id="play" aria-label="播放或暂停">▶</button><button id="back" aria-label="后退一帧">−1</button><button id="next" aria-label="前进一帧">+1</button>
       <output id="clock">00:00.000</output><select id="fps" aria-label="逐帧步长" title="按视频帧率设置步长"></select>
     </div>
+    <div class="modes" role="group" aria-label="批注类型">
+      <button id="pictureMode" aria-pressed="true">画面批注</button>
+      <button id="soundMode" aria-pressed="false">音频批注</button>
+    </div>
+    <div id="soundTrack" hidden>
+      <div class="row"><output id="rangeLabel"></output><button class="lite" id="returnPicture">返回画面</button></div>
+      <canvas id="wave" tabindex="0" aria-label="音轨，拖动选段，方向键逐帧，Shift 加方向键调整末帧"></canvas>
+      <small id="waveHint" aria-live="polite"></small>
+      <div class="row tools">
+        <button id="solo">单听</button><button id="audition">试听</button>
+        <button id="loop" aria-pressed="false">循环</button><button id="shot">本镜头</button>
+      </div>
+    </div>
     <textarea id="note" maxlength="6000" rows="2" placeholder="点这里暂停并写批注…"></textarea>
     <div class="row"><small id="lock">点击画面播放或暂停</small><button id="save">添加批注</button></div>
   </section>
@@ -30,7 +49,12 @@
   <div id="list"></div>
 </div>
 <div class="row" id="library" hidden><label for="history">本机记录</label><select id="history"></select></div>
+<div class="row" id="versionRow"><small id="version"></small><button class="lite" id="checkUpdate">检查更新</button></div>
+<div id="checkResult" role="status"></div>
 <details><summary>使用说明与隐私</summary>
+<label><input type="checkbox" id="autoCheck"> 打开侧栏时每天检查一次 GitHub 公开版本</label>
+<p>仅查询发布信息，不传影片和批注。更新时解压并覆盖原插件目录，在 chrome://extensions 点「重新加载」。请先保存批注，卸载会清空记录。</p>
+<p>本机视频点「音频批注」，点击波形定位，拖动选段。左右键逐帧，Shift 加左右键调末帧。单听时点「音频批注」锁定听到的位置。点「画面批注」或按 Esc 返回并保留文字。只将时间码、选中的文字和帧图放入对话，不上传声音。</p>
 <p>连接桌面版只访问本机帧记。桌面版点击「提交批注 → ChatGPT 网页侧栏」后，这里会直接收到批注和画面，无需导出。关掉侧栏即可暂停接收。</p>
 <p>在 chatgpt.com 点浏览器工具栏里的帧记图标。视频在本机播放，按实际帧率选择步长。−1 和 +1 按时间步进，变帧率视频建议由桌面版精确取帧。</p>
 <p>批注和帧图保存在此浏览器内。重开后可查看记录，继续播放请重新选择原视频。清除此片会删除侧栏记录，原视频和桌面批注保留。</p>
@@ -43,5 +67,5 @@
 <details id="backup" hidden><summary>手动添加图文</summary>
 <textarea readonly id="prompt" aria-label="可复制的审片文字" rows="4"></textarea><div id="pictures"></div></details>
 </footer>
-<script src="composer.js"></script><script src="panel.js"></script>
+<script defer src="composer.js"></script><script defer src="panel.js"></script><script defer src="sound.js"></script><script defer src="updates.js"></script>
 </body></html>

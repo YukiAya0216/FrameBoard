@@ -57,6 +57,7 @@ function canLeave() {
   return !note.value.trim() || confirm('切换会丢弃尚未添加的批注，继续吗？')
 }
 function switchProject(next,file) {
+  sound.reset(file)
   video.pause()
   video.removeAttribute('src')
   video.load()
@@ -76,13 +77,20 @@ function switchProject(next,file) {
   tell('')
   render()
 }
+function noteLabel(n) {
+  if (n.track!=='audio') return stamp(n.t)+(n.frame===undefined?'':' · F'+n.frame)
+  return n.frame===n.endFrame ? '音频点 '+stamp(n.t) : '音频 '+stamp(n.t)+' – '+stamp(n.end)
+}
 function show(n) {
   if (source) {
+    if (!canLeave()) return
     video.pause()
-    video.currentTime = n.t
+    clearDraft()
+    sound.jump(n)
+    $('player').scrollIntoView({block:'nearest'})
   } else {
     $('still').src = n.image
-    $('hint').textContent = stamp(n.t) + (project.desktop ? ' · 桌面版帧图' : ' · 重新选择原视频即可继续播放')
+    $('hint').textContent = noteLabel(n) + (project.desktop ? ' · 桌面版帧图' : ' · 重新选择原视频即可继续播放')
   }
 }
 function updateSelection() {
@@ -113,7 +121,8 @@ function render() {
       thumb.alt = stamp(n.t)
       jump.append(thumb)
       const body = element('button')
-      body.append(element('time',stamp(n.t)+(n.frame === undefined ? '' : ' · F'+n.frame)),element('span',n.text))
+      row.classList.toggle('audio',n.track==='audio')
+      body.append(element('time',noteLabel(n)),element('span',n.text))
       jump.onclick = body.onclick = () => show(n)
       const del = element('button','×')
       del.ariaLabel = '删除此条批注'
@@ -139,10 +148,21 @@ function parseReview(raw) {
   const notes = raw.notes.map(n => {
     const image = raw.frames?.[n.frame]
     if (!Number.isSafeInteger(n.frame) || n.frame < 0 || !Number.isSafeInteger(n.us) || n.us < 0 ||
-        typeof n.text !== 'string' || !n.text.trim() || n.text.length>6000 ||
+        typeof n.text !== 'string' || !n.text.trim() || Array.from(n.text).length>(n.track==='audio'?6200:6000) ||
         typeof image !== 'string' || !/^data:image\/jpeg;base64,\/9j\/[A-Za-z0-9+/]+=*$/.test(image))
       throw Error('审片单缺少有效的帧图或批注，请重新导出。')
     const row = {id:crypto.randomUUID(),t:n.us/1e6,frame:n.frame,text:n.text,image}
+    if (n.track==='audio') {
+      if (!Number.isSafeInteger(n.endFrame) || n.endFrame<n.frame ||
+          !Number.isSafeInteger(n.endUs) || n.endUs<=n.us ||
+          typeof n.comment!=='string' || !n.comment.trim() || Array.from(n.comment).length>6000)
+        throw Error('音频批注的时间范围或文字无效。')
+      Object.assign(row,{track:'audio',endFrame:n.endFrame,end:n.endUs/1e6,text:n.comment})
+      if (Number.isSafeInteger(n.endShot) && Number.isSafeInteger(n.endShotFrame)) {
+        row.endShot=n.endShot
+        row.endShotFrame=n.endShotFrame
+      }
+    }
     if (Number.isSafeInteger(n.shot) && Number.isSafeInteger(n.shotFrame)) {
       row.shot = n.shot
       row.shotFrame = n.shotFrame
@@ -196,25 +216,32 @@ $('all').onclick = () => {
 }
 for (const rate of [23.976,24,25,29.97,30,48,50,59.94,60]) $('fps').add(new Option(rate+' fps',rate))
 $('fps').value = '24'
-video.onloadedmetadata = () => { $('seek').max = video.duration }
+video.onloadedmetadata = () => { $('seek').max = video.duration; sound.ready() }
 video.ontimeupdate = () => {
   $('seek').value = video.currentTime
   $('clock').textContent = stamp(video.currentTime)
+  sound.draw()
 }
-video.onplay = () => { $('play').textContent = 'Ⅱ' }
+video.onplay = () => { sound.playing(); $('play').textContent = 'Ⅱ' }
 video.onpause = () => { $('play').textContent = '▶' }
 video.onerror = () => { if (source) tell('浏览器无法解码此视频，请用桌面版打开并导出审片单。') }
 video.onseeking = () => { presented = null }
 function onFrame(_,meta) {
   presented = meta.mediaTime
+  if (!video.paused) sound.draw()
   video.requestVideoFrameCallback(onFrame)
 }
 video.requestVideoFrameCallback(onFrame)
-video.onclick = $('play').onclick = () => video.paused ? video.play().catch(()=>tell('请确认视频可以播放。')) : video.pause()
-$('seek').oninput = () => { video.pause(); video.currentTime = Number($('seek').value) }
+video.onclick = $('play').onclick = () => {
+  sound.stop()
+  if (video.paused) video.play().catch(()=>tell('请确认视频可以播放。'))
+  else { video.pause(); sound.follow() }
+}
+$('seek').oninput = () => { video.pause(); sound.seek(Number($('seek').value)) }
 function step(direction) {
   if (!video.readyState) return
   video.pause()
+  if (sound.active) return sound.step(direction)
   const rate = Number($('fps').value)
   const t = (presented ?? video.currentTime) + (direction + .002)/rate
   video.currentTime = Math.max(0,Math.min(t,video.duration-.001))
@@ -233,9 +260,13 @@ function capture() {
   $('lock').textContent = '已锁定 ' + stamp(t)
   return {t,image:canvas.toDataURL('image/jpeg',.94)}
 }
-note.onfocus = () => { if (!note.value.trim()) anchor = capture() }
+note.onfocus = () => {
+  if (sound.active) sound.lock()
+  else if (!note.value.trim()) anchor = capture()
+}
 note.oninput = () => {
-  if (!note.value) clearDraft()
+  if (sound.active) return
+  if (!note.value) { clearDraft(); sound.saved() }
   else if (!anchor) anchor = capture()
 }
 note.onkeydown = e => {
@@ -243,13 +274,20 @@ note.onkeydown = e => {
 }
 $('save').onclick = async () => {
   if (!note.value.trim()) return tell('请先写下批注。')
-  if (!anchor) {
+  let saved = anchor
+  if (sound.active) {
+    $('save').disabled = true
+    try { saved = await sound.snapshot() }
+    finally { $('save').disabled = false }
+    if (!saved || !note.value.trim()) return
+  } else if (!anchor) {
     anchor = capture()
     return tell(anchor ? '已锁定当前画面，请确认后再次添加。' : '画面还未就绪，请稍后再试。')
   }
-  const n = {...anchor,id:crypto.randomUUID(),text:note.value.trim()}
+  const n = {...saved,id:crypto.randomUUID(),text:note.value.trim()}
   checked.add(n.id)
   clearDraft()
+  sound.saved()
   tell('')
   await commit({...project,fps:Number($('fps').value),notes:[...project.notes,n].sort((a,b)=>a.t-b.t)})
 }
@@ -264,7 +302,14 @@ function packet() {
       pictures.push({name:'FrameBoard-'+id+'-'+stamp(n.t).replace(/[:.]/g,'-')+'.jpg',image:n.image})
     }
     let line = '图 '+byImage.get(n.image)+' · '+stamp(n.t)
-    if (n.frame !== undefined) line += ' · F'+n.frame+'（从 0 起）'
+    if (n.track==='audio') {
+      line += n.frame===n.endFrame ? ' · 音频点 F'+n.frame :
+        ' 至 '+stamp(n.end)+' · 音频段 F'+n.frame+'–F'+n.endFrame+'（含末帧）'
+      if (n.rate) line += ' · 按 '+n.rate+' fps 估算帧号'
+      if (n.estimatedRange) line += ' · 镜头范围为估计'
+      if (n.endShot!==undefined && n.frame!==n.endFrame) line += ' · 末帧在镜头 '+n.endShot+' 内第 '+n.endShotFrame+' 帧'
+      line += ' · 帧号从 0 起，未附声音'
+    } else if (n.frame !== undefined) line += ' · F'+n.frame+'（从 0 起）'
     if (n.shot !== undefined) line += ' · 镜头 '+n.shot+' 内第 '+n.shotFrame+' 帧（从 0 起'+(n.estimated?'，切点为估计':'')+'）'
     if (n.point) line += ' · 从左 '+(n.point[0]*100).toFixed(1)+'%，从上 '+(n.point[1]*100).toFixed(1)+'%'
     lines.push(line+'\n'+n.text)

@@ -3,16 +3,24 @@ from pathlib import Path
 import base64
 import hashlib
 import json
+import os
+import re
 import zipfile
 
 ROOT = Path(__file__).resolve().parent
-FILES = ('manifest.json','worker.js','panel.html','panel.css','panel.js','composer.js','icon.png','使用说明.md')
+FILES = ('manifest.json','worker.js','panel.html','panel.css','panel.js','sound.js','updates.js','composer.js','icon.png','使用说明.md')
 
 def build():
     manifest = json.loads((ROOT/'extension/manifest.json').read_text(encoding='utf-8'))
     assert sorted(manifest['permissions']) == ['activeTab','scripting','sidePanel']
     assert not any(manifest.get(k) for k in ('content_scripts','host_permissions','externally_connectable'))
     assert manifest['optional_host_permissions']==['http://127.0.0.1/*']
+    version=manifest['version']
+    release=manifest['version_name']
+    assert re.fullmatch(re.escape(version)+r'(?:-preview\.\d+)?',release)
+    assert f'<key>CFBundleShortVersionString</key><string>{version}</string>' in (ROOT/'mac/build.sh').read_text()
+    if os.getenv('GITHUB_REF_TYPE')=='tag':
+        assert os.environ['GITHUB_REF_NAME']=='v'+release
     public_key = base64.b64decode(manifest['key'])
     extension_id = ''.join(chr(97+int(c,16)) for c in hashlib.sha256(public_key).hexdigest()[:32])
     assert 'chrome-extension://'+extension_id in (ROOT/'review.py').read_text(encoding='utf-8')
