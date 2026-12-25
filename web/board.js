@@ -119,7 +119,11 @@ const requestedPlayer=new URL(location.href).searchParams.get('player')
 let frameMode=(requestedPlayer||localStorage.getItem(playerKey))==='frames'
 // A ready media clock does not imply that a compatible frame is visible.
 // Keep one deadline for the current operation, independent of preload requests.
-let waiting=null
+let waiting=null,frameAttempt=0
+// An image load for an identical URL can join the previous stalled request.
+// Give both automatic and manual retries an independent resource identity.
+const frameSuffix=()=>frameAttempt?'?attempt='+frameAttempt:''
+const stillPath=()=>'/frame/'+clip.id+'/'+frame+frameSuffix()
 const frameStatus=$('frameStatus')
 function stopWaiting(kind){
  if(!waiting||kind&&waiting.kind!==kind)return
@@ -143,6 +147,7 @@ function watchFrame(kind){
   if(kind==='media')return frameFault(kind)
   if((kind==='motion'&&!buffering)||(kind==='still'&&(!v.paused||!still.hidden)))return stopWaiting(kind)
   // Drop the queued images once. Keep the video, position and draft intact.
+  frameAttempt++
   hint('正在重新读取画面…')
   if(kind==='motion'){resetMotion();fillBuffer(frame);paintMotion()}
   else {clearStill();holdFrame(0)}
@@ -152,6 +157,7 @@ function watchFrame(kind){
 function frameFault(kind){
  if(!idx||v.error||document.hidden)return stopWaiting()
  stopWaiting()
+ frameAttempt++
  if(kind==='motion'){
   buffering=false;v.pause();playUI();resetMotion()
   if(still.hidden)holdFrame(0)
@@ -164,7 +170,8 @@ function frameFault(kind){
   e.stopPropagation()
   stopWaiting()
   if(kind==='media'){reloadVideo();return}
-  if(kind==='motion'){toggle();return}
+  frameAttempt++
+  if(kind==='motion'){resetMotion();toggle();return}
   clearStill();holdFrame(0)
  }
  frameStatus.append(retry)
@@ -216,7 +223,7 @@ function getSheet(start){
    frameFault('motion')
   }
  }
- img.src='/motion/'+clip.id+'/'+start
+ img.src='/motion/'+clip.id+'/'+start+frameSuffix()
  return img
 }
 // Keep at most four sheets paused or eight during playback. Request in order
@@ -316,7 +323,7 @@ function clearStill(){
 }
 function holdFrame(delay=frameMode ? 45 : 140){
  if(!idx||!v.paused)return
- const key='/frame/'+clip.id+'/'+frame
+ const key=stillPath()
  if(stillKey===key&&still.hasAttribute('src')){
   if(still.hidden&&!buffering&&waiting?.kind!=='fault')watchFrame('still')
   return
@@ -330,7 +337,7 @@ function holdFrame(delay=frameMode ? 45 : 140){
  },delay)
 }
 still.onload=()=>{
- if(v.paused&&still.getAttribute('src')===stillKey&&stillKey==='/frame/'+clip.id+'/'+frame)
+ if(v.paused&&still.getAttribute('src')===stillKey&&stillKey===stillPath())
   {
    still.hidden=false;motion.hidden=true;shown=-1
    if(waiting?.failed==='still')stopWaiting()
@@ -347,6 +354,7 @@ still.onerror=()=>{
 // Recovery belongs to one media load. Never let a late probe reload another clip.
 let loadEpoch=0,probing=false,attempts=[],retryTimer,seekTimer
 function cancelRecovery(){
+ frameAttempt=0
  stopWaiting()
  loadEpoch++;probing=false;attempts=[]
  clearTimeout(retryTimer);clearTimeout(seekTimer)

@@ -61,8 +61,9 @@ try{
  const stalled=await ctx.newPage()
  stalled.setDefaultTimeout(14000)
  let blocked=true,requests=0
- const paused=[]
+ const paused=[],motionUrls=[]
  await stalled.route(/\/(?:frame|motion)\//,r=>{
+  if(r.request().url().includes('/motion/'))motionUrls.push(r.request().url())
   if(!blocked)return r.continue()
   requests++;paused.push(r)
  })
@@ -72,10 +73,16 @@ try{
  await stalled.waitForSelector('#frameStatus button')
  assert.match(await stalled.innerText('#frameStatus'),/重试播放/)
  assert(await stalled.evaluate(()=>!buffering&&v.paused&&frameMode))
- assert(requests<=7)
+ assert(requests<=7&&new Set(motionUrls).size>=2)
  blocked=false
  await stalled.click('#frameStatus button')
- await stalled.waitForFunction(()=>!v.paused&&shown>3&&!motion.hidden&&frameStatus.hidden)
+ try{
+  await stalled.waitForFunction(()=>!v.paused&&shown>3&&!motion.hidden&&frameStatus.hidden)
+ }catch(error){
+  console.error(motionUrls,await stalled.evaluate(()=>[v.paused,v.currentTime,v.readyState,v.seeking,buffering,shown,frameStatus.innerText,waiting?.kind,document.hidden]))
+  throw error
+ }
+ assert(new Set(motionUrls.map(u=>new URL(u).search)).size>=3)
  for(const r of paused)await r.abort().catch(()=>{})
  await stalled.close()
  await p.bringToFront()
