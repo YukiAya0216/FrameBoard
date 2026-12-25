@@ -374,6 +374,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if first:
                 start=int(first)
                 if last:end=min(end,int(last))
+                elif self.headers.get('Sec-Fetch-Dest') in ('video','audio'):
+                    # An open-ended media preload may sit paused with a full TCP
+                    # buffer indefinitely. Finish each range and release its slot.
+                    end=min(end,start+512*1024-1)
             else:start=max(0,size-int(last))
             if start>end:return self.reply({},416)
         # Open before sending 206. Windows can temporarily deny access to a new file.
@@ -399,29 +403,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if not block:break
                 self.wfile.write(block)
                 start+=len(block)
-    def events(self):
-        # Only broadcast invalidation. The client re-reads a consistent locked snapshot.
-        self.close_connection=True
-        self.send_response(200)
-        self.send_header('Content-Type','text/event-stream')
-        self.send_header('Cache-Control','no-store')
-        self.send_header('Connection','close')
-        self.send_header('Cross-Origin-Resource-Policy','same-origin')
-        self.end_headers()
-        last=None
-        heartbeat=time.monotonic()
-        while True:
-            sig=tuple(p.stat().st_mtime_ns if p.exists() else 0 for p in (dispatch.TABLE,LIB,FOLDERS,DB))
-            if sig!=last:
-                self.wfile.write(b'retry: 1700\ndata: update\n\n')
-                last=sig
-            elif time.monotonic()-heartbeat>=12:
-                self.wfile.write(b': keepalive\n\n')
-            else:
-                time.sleep(.35)
-                continue
-            self.wfile.flush()
-            heartbeat=time.monotonic()
+    def changes(self):
+        # No user data in the revision. Read a locked snapshot only on changes.
+        files=(dispatch.TABLE,LIB,FOLDERS,DB)
+        sig=tuple(p.stat().st_mtime_ns if p.exists() else 0 for p in files)
+        return self.reply(hashlib.sha256(repr(sig).encode()).hexdigest())
     def handle_req(self):
         port=self.server.server_port
         host=self.headers.get('Host','')
@@ -487,7 +473,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if path=='/submit':return self.reply(dispatch.submit(data),202)
             if path=='/cancel':return self.reply(dispatch.cancel(data))
             if path=='/note':return self.reply({'id':change(data)})
-        if path=='/events' and self.command=='GET':return self.events()
+        if path=='/changes':return self.changes()
+        if path=='/events' and self.command=='GET':
+            # Old tabs switch to their built-in polling fallback on HTTP 204.
+            self.send_response(204)
+            self.send_header('Cache-Control','no-store')
+            self.end_headers()
+            return
         if path=='/ping':return self.reply({'app':'frame-board-portable-1'})
         if path=='/state':return self.reply(state())
         m=re.fullmatch(r'/export/([a-f0-9]{20})[.]frameboard[.]json',path)

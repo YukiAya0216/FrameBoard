@@ -517,3 +517,6 @@ body.noNotes .stage{grid-template-columns:minmax(0,1fr)}
 #feedbackBox #feedbackDetail{font-size:13px;line-height:1.6;margin:8px 0 0}
 #feedbackBox button{margin-top:14px;width:100%}
 #editOptions summary{font-size:13px;color:var(--soft);cursor:pointer;padding:7px}
+
+#frameStatus{position:absolute;z-index:7;bottom:12px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:12px;width:max-content;max-width:94%;font-size:13px;background:#1c1c1dea;color:white;border-radius:10px;padding:9px 14px;pointer-events:none}
+#frameStatus button{pointer-events:auto;background:#fff;color:#171717;border:0;border-radius:16px;padding:4px 12px}

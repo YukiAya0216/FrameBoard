@@ -117,6 +117,59 @@ let sheetStart=0,shown=-1,primeTimer,buffering=false,refill=false
 const playerKey='frameboard.playback'
 const requestedPlayer=new URL(location.href).searchParams.get('player')
 let frameMode=(requestedPlayer||localStorage.getItem(playerKey))==='frames'
+// A ready media clock does not imply that a compatible frame is visible.
+// Keep one deadline for the current operation, independent of preload requests.
+let waiting=null
+const frameStatus=$('frameStatus')
+function stopWaiting(kind){
+ if(!waiting||kind&&waiting.kind!==kind)return
+ clearTimeout(waiting.hint);clearTimeout(waiting.timeout)
+ waiting=null
+ frameStatus.hidden=true
+ frameStatus.replaceChildren()
+}
+function watchFrame(kind){
+ if(!idx||document.hidden||v.error||(!frameMode&&kind!=='media'))return
+ if(waiting?.kind===kind&&waiting.frame===frame)return
+ stopWaiting()
+ const request=waiting={kind,frame}
+ const hint=message=>{
+  frameStatus.textContent=message
+  frameStatus.hidden=false
+ }
+ request.hint=setTimeout(()=>hint(kind==='motion'?'正在缓冲画面…':'正在读取画面…'),650)
+ request.timeout=setTimeout(()=>{
+  if(waiting!==request||document.hidden||!idx||v.error)return stopWaiting(kind)
+  if(kind==='media')return frameFault(kind)
+  if((kind==='motion'&&!buffering)||(kind==='still'&&(!v.paused||!still.hidden)))return stopWaiting(kind)
+  // Drop the queued images once. Keep the video, position and draft intact.
+  hint('正在重新读取画面…')
+  if(kind==='motion'){resetMotion();fillBuffer(frame);paintMotion()}
+  else {clearStill();holdFrame(0)}
+  if(waiting===request)request.timeout=setTimeout(()=>frameFault(kind),3500)
+ },kind==='media'?9000:3500)
+}
+function frameFault(kind){
+ if(!idx||v.error||document.hidden)return stopWaiting()
+ stopWaiting()
+ if(kind==='motion'){
+  buffering=false;v.pause();playUI();resetMotion()
+  if(still.hidden)holdFrame(0)
+ }
+ waiting={kind:'fault',failed:kind,frame}
+ frameStatus.textContent=kind==='media'?'视频载入超时':'画面读取中断'
+ const retry=document.createElement('button')
+ retry.textContent=kind==='motion'?'重试播放':'重新读取'
+ retry.onclick=e=>{
+  e.stopPropagation()
+  stopWaiting()
+  if(kind==='media'){reloadVideo();return}
+  if(kind==='motion'){toggle();return}
+  clearStill();holdFrame(0)
+ }
+ frameStatus.append(retry)
+ frameStatus.hidden=false
+}
 function fitMotion(){
  if(!clip||motion.hidden)return
  const [x,y,w,h]=rect()
@@ -160,8 +213,7 @@ function getSheet(start){
   if(start!==sheetStart){img.failed=true;return}
   dropSheet(start)
   if((!v.paused||buffering)&&frameMode){
-   freeze()
-   say('兼容画面加载失败，已暂停。请检查本机服务后重试，或关闭兼容播放。',5000)
+   frameFault('motion')
   }
  }
  img.src='/motion/'+clip.id+'/'+start
@@ -181,6 +233,7 @@ function fillBuffer(i,depth=8){
  return sheets.get(sheetStart)
 }
 function startMedia(){
+ stopWaiting()
  buffering=false
  v.play().catch(e=>{
   if(e.name==='AbortError')return
@@ -233,13 +286,14 @@ function primeMotion(){
  },100)
 }
 function setFrameMode(enabled){
+ stopWaiting()
  frameMode=enabled
  localStorage.setItem(playerKey,enabled?'frames':'native')
  compat.setAttribute('aria-pressed',String(enabled))
  compat.title=enabled?'正在用本机解码画面，点击恢复原生播放':'播放黑屏时可切换为本机逐帧解码'
  if(!enabled){resetMotion();if(buffering)startMedia();if(!v.paused)clearStill();return}
  sheetStart=frame
- if(v.paused)primeMotion()
+ if(v.paused){holdFrame(0);primeMotion()}
  else paintMotion()
 }
 compat.onclick=()=>{
@@ -250,6 +304,7 @@ compat.onclick=()=>{
 setFrameMode(frameMode)
 function resumeDisplay(){
  if(document.hidden)return
+ if(loading&&idx)watchFrame('media')
  restoreFrame()
  if(frameMode)primeMotion()
 }
@@ -262,11 +317,15 @@ function clearStill(){
 function holdFrame(delay=frameMode ? 45 : 140){
  if(!idx||!v.paused)return
  const key='/frame/'+clip.id+'/'+frame
- if(stillKey===key&&still.hasAttribute('src'))return
+ if(stillKey===key&&still.hasAttribute('src')){
+  if(still.hidden&&!buffering&&waiting?.kind!=='fault')watchFrame('still')
+  return
+ }
  clearStill()
  stillKey=key
  stillTimer=setTimeout(()=>{
   if(stillKey!==key||!v.paused)return
+  if(frameMode&&!buffering&&!v.error&&waiting?.kind!=='fault')watchFrame('still')
   still.src=key
  },delay)
 }
@@ -274,15 +333,21 @@ still.onload=()=>{
  if(v.paused&&still.getAttribute('src')===stillKey&&stillKey==='/frame/'+clip.id+'/'+frame)
   {
    still.hidden=false;motion.hidden=true;shown=-1
+   if(waiting?.failed==='still')stopWaiting()
+   else stopWaiting('still')
    primeMotion()
   }
 }
 still.onerror=()=>{
- if(still.getAttribute('src')===stillKey)clearStill()
+ if(still.getAttribute('src')===stillKey){
+  clearStill()
+  if(waiting?.kind==='still')frameFault('still')
+ }
 }
 // Recovery belongs to one media load. Never let a late probe reload another clip.
 let loadEpoch=0,probing=false,attempts=[],retryTimer,seekTimer
 function cancelRecovery(){
+ stopWaiting()
  loadEpoch++;probing=false;attempts=[]
  clearTimeout(retryTimer);clearTimeout(seekTimer)
  $('notice').classList.remove('fault')
@@ -294,10 +359,12 @@ function reloadVideo(){
  loadEpoch++;probing=false
  $('notice').hidden=true
  v.src='/movie/'+clip.id+'?retry='+Date.now()
- v.load()
+ v.load();watchFrame('media')
 }
 function mediaReady(){
  if(!clip||v.error||v.readyState<2)return
+ if(waiting?.failed==='media')stopWaiting()
+ else stopWaiting('media')
  if(probing){loadEpoch++;probing=false;clearTimeout(retryTimer)}
  $('notice').hidden=true
  $('notice').classList.remove('fault')
@@ -307,6 +374,7 @@ async function playbackFailed(){
  const error=v.error
  if(!error||!clip||probing)return
  const id=clip.id,epoch=++loadEpoch
+ stopWaiting()
  probing=true;loading=false;buffering=false
  clearTimeout(seekTimer);clearTimeout(resumeTimer)
  v.pause();playUI();holdFrame(0)
@@ -368,9 +436,12 @@ function restoreFrame(){
  },60)
 }
 function leaveBoard(){
+ stopWaiting()
  clearTimeout(resumeTimer)
  if(!idx||loading)return
  freeze()
+ clearTimeout(primeTimer)
+ for(const k of sheets.keys())dropSheet(k)
  holdFrame(0)
 }
 document.addEventListener('visibilitychange',()=>document.hidden?leaveBoard():resumeDisplay())
@@ -378,6 +449,7 @@ window.addEventListener('pagehide',leaveBoard)
 window.addEventListener('pageshow',resumeDisplay)
 window.addEventListener('focus',resumeDisplay)
 function seek(i,scrubbing=false){
+ stopWaiting()
  stopListening()
  if(!idx)return
  if(audioRange&&i!==audioRange[0]&&!edit&&!box.value.trim()){
@@ -406,6 +478,7 @@ function toggle(){
  if(!idx||loading)return
  if(v.error){if(!probing)reloadVideo();return}
  if(buffering||!v.paused){freeze();return}
+ stopWaiting()
  if(pick){pick=false;drawAnchor()}
  if(firstPlay||frame===clip.count-1)seek(0)
  firstPlay=false
@@ -419,6 +492,7 @@ function toggle(){
  paintMotion()
 }
 function playUI(){
+ if(buffering)watchFrame('motion')
  const playing=buffering||!v.paused
  $('play').innerHTML=ico(playing?'pause':'play')
  $('screen').classList.toggle('playing',playing)
@@ -821,7 +895,7 @@ async function switchClip(id){
   }
   v.onloadeddata=v.oncanplay=mediaReady
   v.src='/movie/'+id
-  v.load()
+  v.load();watchFrame('media')
  }catch(e){v.onerror=playbackFailed;v.onloadeddata=v.oncanplay=mediaReady;say(e.message);loading=false;$('notice').hidden=true}
 }
 function highlight(){
@@ -900,7 +974,7 @@ const liveJobs=()=>Object.values(data.jobs||{}).sort((a,b)=>b.updated.localeComp
 const jobClip=j=>findClip(j.clip)
 const jobTitle=j=>{const c=jobClip(j);return c?c.project+' · '+c.version:'剪辑任务'}
 const shortTime=s=>s?.slice(11,19)||''
-let stream,live=false,progressScreen='',notifier='',seen=new Set(),initial=true
+let live=false,progressScreen='',notifier='',seen=new Set(),initial=true
 const readKey='read-jobs-v1'
 function readReceipts(){
  try{return JSON.parse(localStorage.getItem(readKey)||'[]')}catch{return []}
@@ -1053,18 +1127,38 @@ function showConnection(){
  $('liveLabel').textContent=live?'实时更新':'正在重连'
  $('liveLabel').classList.toggle('offline',!live)
 }
+// Use short revision checks. A permanent stream per tab can consume every
+// HTTP/1.1 connection before the first compatible frame gets a socket.
 function subscribe(){
- if('EventSource' in window){
-  stream=new EventSource('/events')
-  stream.onopen=()=>{live=true;showConnection()}
-  stream.onmessage=()=>sync().catch(()=>{live=false;showConnection()})
-  stream.onerror=()=>{live=false;showConnection()}
+ let revision='',checking=false,again=false,timer
+ const schedule=ms=>{clearTimeout(timer);timer=setTimeout(check,ms)}
+ async function check(){
+  if(checking){again=true;return}
+  checking=true
+  const controller=new AbortController(),limit=setTimeout(()=>controller.abort(),5000)
+  try{
+   const stamp=await api('/changes',{signal:controller.signal,cache:'no-store'})
+   if(stamp!==revision||!live||(liveJobs().some(active)&&Date.now()-lastSync>=15000)){
+    await sync(controller.signal)
+    revision=stamp
+    lastSync=Date.now()
+   }
+   live=true
+  }catch{live=false}
+  finally{
+   clearTimeout(limit)
+   checking=false
+   showConnection()
+   schedule(again?0:!live?2600:document.hidden?(liveJobs().some(active)?2500:15000):850)
+   again=false
+  }
  }
- document.addEventListener('visibilitychange',()=>{if(!document.hidden)sync().catch(()=>{})})
+ let lastSync=0
+ document.addEventListener('visibilitychange',()=>{if(!document.hidden)check()})
+ window.addEventListener('pageshow',check)
  window.addEventListener('storage',e=>{if(e.key===readKey)renderBell()})
  setInterval(clockTick,1000)
- setInterval(()=>{if(!live)sync().catch(()=>{})},2600)
- setInterval(()=>{if(live&&liveJobs().some(active))sync().catch(()=>{})},15000)
+ check()
 }
 $('viewNew').onclick=()=>switchClip(currentJob()?.newClip)
 $('jobText').onclick=()=>$('jobInfo').click()
@@ -1282,9 +1376,9 @@ $('screen').onclick=e=>{
  activeNote=null;point=[a,b];anchor=frame;pick=false;drawAnchor();focusNote()
 }
 let refreshQueue=Promise.resolve()
-function sync(){
+function sync(signal){
  refreshQueue=refreshQueue.catch(()=>{}).then(async()=>{
-  const d=await api('/state')
+  const d=await api('/state',{signal})
   const changed=JSON.stringify(d)!==JSON.stringify(data)
   if(!changed)return
   const visual=JSON.stringify(d.notes)!==JSON.stringify(data.notes)||JSON.stringify(d.clips)!==JSON.stringify(data.clips)||

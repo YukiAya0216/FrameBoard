@@ -3,7 +3,7 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
 ;(async()=>{
 const b=await chromium.launch({channel:process.env.TEST_BROWSER||'chrome',headless:true,args:['--mute-audio']})
 const url='http://127.0.0.1:'+process.argv[2]+'/'
-const p=await b.newPage({viewport:{width:1250,height:840}}),errors=[]
+const ctx=await b.newContext({viewport:{width:1250,height:840}}),p=await ctx.newPage(),errors=[]
 p.on('pageerror',e=>{console.log(e);errors.push(e.message)})
 p.setDefaultTimeout(14000)
 const video=process.argv[3]
@@ -28,6 +28,58 @@ try{
  await p.click('#close')
  await upload()
  const original=await p.evaluate(()=>clip.id)
+ // Every tab uses a separate frontend but shares six HTTP/1.1 sockets.
+ const peers=[]
+ let eventStreams=0
+ ctx.on('request',r=>{if(r.url().endsWith('/events'))eventStreams++})
+ const bound=url+'?player=frames&frame=0#'+original
+ for(let i=0;i<7;i++){
+  const peer=await ctx.newPage()
+  peer.setDefaultTimeout(12000)
+  peers.push(peer)
+  await peer.goto(bound,{waitUntil:'domcontentloaded'})
+  await peer.waitForFunction(()=>live&&!loading&&!still.hidden&&still.naturalWidth>0)
+ }
+ assert.equal(eventStreams,0)
+ const last=peers.at(-1)
+ await last.click('#play')
+ await last.waitForFunction(()=>shown>3&&!v.paused)
+ await last.click('#play')
+ await last.fill('#body','多标签草稿')
+ const preserved=await last.evaluate(()=>[frame,anchor,box.value])
+ await last.evaluate(()=>{Object.defineProperty(document,'hidden',{value:true,configurable:true});document.dispatchEvent(new Event('visibilitychange'))})
+ await peers[0].fill('#body','跨页同步测试')
+ await peers[0].click('#send')
+ await peers[0].waitForFunction(()=>notes().length===1)
+ await last.evaluate(()=>{delete document.hidden;document.dispatchEvent(new Event('visibilitychange'))})
+ await last.waitForFunction(()=>!still.hidden&&notes().length===1)
+ assert.deepEqual(await last.evaluate(()=>[frame,anchor,box.value]),preserved)
+ await last.evaluate(async()=>{const n=notes()[0];await post({action:'deleted',id:n.id,updated:n.updated})})
+ await p.waitForFunction(()=>notes().length===0)
+ for(const peer of peers)await peer.close()
+ console.log('PASS eight concurrent tabs, playback, hidden draft and sync on return')
+ const stalled=await ctx.newPage()
+ stalled.setDefaultTimeout(14000)
+ let blocked=true,requests=0
+ const paused=[]
+ await stalled.route(/\/(?:frame|motion)\//,r=>{
+  if(!blocked)return r.continue()
+  requests++;paused.push(r)
+ })
+ await stalled.goto(bound,{waitUntil:'domcontentloaded'})
+ await stalled.waitForFunction(()=>!loading&&v.readyState>=2)
+ await stalled.click('#play')
+ await stalled.waitForSelector('#frameStatus button')
+ assert.match(await stalled.innerText('#frameStatus'),/重试播放/)
+ assert(await stalled.evaluate(()=>!buffering&&v.paused&&frameMode))
+ assert(requests<=7)
+ blocked=false
+ await stalled.click('#frameStatus button')
+ await stalled.waitForFunction(()=>!v.paused&&shown>3&&!motion.hidden&&frameStatus.hidden)
+ for(const r of paused)await r.abort().catch(()=>{})
+ await stalled.close()
+ await p.bringToFront()
+ console.log('PASS stalled first frame, bounded retry, manual restart without reloading')
  await p.fill('#body','未保存')
  await p.click('.removeClip')
  assert.equal(await p.inputValue('#body'),'未保存')

@@ -135,6 +135,7 @@ function switchProject(next,file) {
   $('title').textContent=''
   $('count').textContent='批注 · 0'
   $('retryMovie').hidden=true
+  clearTimeout(playDeadline)
   retryAt=null
   sound.reset(file)
   video.pause()
@@ -143,7 +144,7 @@ function switchProject(next,file) {
   if (source) URL.revokeObjectURL(source)
   source = file ? URL.createObjectURL(file) : null
   presented = null
-  if (source) video.src = source
+  if (source) { video.src = source; watchStart() }
   clearDraft()
   checked.clear()
   project = next
@@ -330,7 +331,25 @@ $('all').onclick = () => {
 }
 for (const rate of [23.976,24,25,29.97,30,48,50,59.94,60]) $('fps').add(new Option(rate+' fps',rate))
 $('fps').value = '24'
-let retryAt=null
+// The side panel plays a local blob, so only guard the local decoder.
+let retryAt=null,playDeadline
+function watchStart(){
+  clearTimeout(playDeadline)
+  const current=source
+  playDeadline=setTimeout(()=>{
+    if (!current || source!==current || video.error || video.readyState>=3 || document.hidden) return
+    $('retryMovie').hidden=false
+    tell('视频读取较慢，可点「重新读取视频」。批注草稿会保留。')
+  },8000)
+}
+video.onwaiting=watchStart
+video.oncanplay=()=>{
+  clearTimeout(playDeadline)
+  if (!video.error && !$('retryMovie').hidden) {
+    $('retryMovie').hidden=true
+    tell('视频已就绪。')
+  }
+}
 video.onloadedmetadata = () => {
   $('seek').max = video.duration
   sound.ready()
@@ -349,6 +368,7 @@ $('retryMovie').onclick=()=>{
   presented=null
   video.src=source
   video.load()
+  watchStart()
 }
 video.ontimeupdate = () => {
   $('seek').value = video.currentTime

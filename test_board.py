@@ -94,7 +94,12 @@ def test():
                     raise AssertionError('Invalid folder accepted')
                 except urllib.error.HTTPError as exc:
                     assert exc.code==400
+            revision=api('/changes')
+            assert api('/changes')==revision
+            with client.open(url+'/events',timeout=2) as legacy:
+                assert legacy.status==204 and legacy.read()==b''
             folder=api('/folder',dict(name=' 第二集 '))
+            assert api('/changes')!=revision
             assert api('/folder',dict(name='第二集'))==folder
             empty=api('/state')
             assert empty['folders']==[folder] and empty['home']=='第二集' and empty['clips']==[]
@@ -110,6 +115,22 @@ def test():
             assert clip['version']=='V1' and clip['count']==48
             assert request('/movie/'+cid,Range='bytes=10-20')==sample.read_bytes()[10:21]
             assert api('/index/'+cid)['times'][36]==1500000
+            large=base/'range.mp4'
+            content=bytes(range(256))*4400
+            large.write_bytes(content)
+            with patch.object(review,'playable',return_value=large):
+                assert request('/movie/'+cid,Range='bytes=11-')==content[11:]
+                for kind in ('video','audio'):
+                    chunks=[]
+                    for i in range(0,len(content),524288):
+                        req=urllib.request.Request(url+'/movie/'+cid,headers={'Sec-Fetch-Dest':kind,'Range':f'bytes={i}-'})
+                        with client.open(req,timeout=5) as resp:
+                            assert resp.status==206
+                            block=resp.read()
+                            assert 0<len(block)<=524288
+                            assert resp.headers['Content-Range']==f'bytes {i}-{i+len(block)-1}/{len(content)}'
+                            chunks.append(block)
+                    assert b''.join(chunks)==content
             assert request('/movie/'+cid+'?retry=1',Range='bytes=0-0')==sample.read_bytes()[:1]
             # A short sharing violation should not turn into a permanent player error.
             real_open=Path.open
