@@ -120,8 +120,8 @@ jobs:
           tag="v$(unzip -p FrameBoard-ChatGPT-Chrome.zip FrameBoard-ChatGPT/manifest.json | jq -er .version_name)"
           if [ "$GITHUB_REF_TYPE" = tag ]; then tag="$GITHUB_REF_NAME"; fi
           gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
-            --title "帧记 · 清理导入副本 · Mac、Windows 和 Chrome $tag" \
-            --notes "Mac 和 Windows 在最近删除中清除记录时，可一并删除已核实的导入副本和对应的转码副本。保留原片、批注、帧图和项目夹。旧版副本需提供独立原片路径核对，原位登记的视频只清记录。删除后旧链接仍可看历史批注，播放需重新导入。Chrome 侧栏不存整段视频副本。升级时先保存批注，解压覆盖原插件目录，在 chrome://extensions 点「重新加载」，请勿卸载。使用 ChatGPT 网页版请下载 FrameBoard-ChatGPT-Chrome.zip，解压后在 chrome://extensions 中开启开发者模式，加载含 manifest.json 的文件夹。在 chatgpt.com 点帧记图标，勾选画面和文字，放入草稿后自行发送。无需 API 密钥。侧栏点「连接桌面版」，桌面版点「提交批注 → ChatGPT 网页侧栏」即可直传，无需导出。Mac 14+（Apple 芯片）下载 macOS-arm64 包，解压打开帧记.app。应用为临时签名，未经 Apple 公证。Windows 10/11 x64 下载 Windows-x64 包，完整解压，双击 Start.cmd。普通审片无需账号。自动修改需要自行安装并登录 Codex CLI。" \
+            --title "帧记 · 批注返回来源对话 · Mac、Windows 和 Chrome $tag" \
+            --notes "在本机 Codex 对话中运行 review.py link，打开生成的完整链接。点「提交批注」，核对接收对话后发送批注和帧图。反馈只回到该对话，保留待处理状态。普通网址不自动选择对话。自动改片移到「其他操作」，需另行确认。需要本机登录的 Codex CLI，详细命令见 README。Chrome 侧栏仅放入 ChatGPT 草稿，由你发送。升级时先保存批注，解压覆盖原插件目录，在 chrome://extensions 点「重新加载」，请勿卸载。使用 ChatGPT 网页版请下载 FrameBoard-ChatGPT-Chrome.zip，解压后在 chrome://extensions 中开启开发者模式，加载含 manifest.json 的文件夹。在 chatgpt.com 点帧记图标，勾选画面和文字，放入草稿后自行发送。无需 API 密钥。侧栏点「连接桌面版」，桌面版点「提交批注 → ChatGPT 网页侧栏」即可直传，无需导出。Mac 14+（Apple 芯片）下载 macOS-arm64 包，解压打开帧记.app。应用为临时签名，未经 Apple 公证。Windows 10/11 x64 下载 Windows-x64 包，完整解压，双击 Start.cmd。普通审片无需账号。自动修改需要自行安装并登录 Codex CLI。" \
             FrameBoard-*.zip FrameBoard-*.zip.sha256
           # Only advertise complete releases. Never force an older commit over a newer one.
           endpoint="repos/$GITHUB_REPOSITORY/git"

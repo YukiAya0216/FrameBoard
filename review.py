@@ -1,4 +1,5 @@
 """帧记 · local review board and Codex handoff."""
+import feedback
 import dispatch, io, zipfile
 import threading, hashlib
 import argparse, datetime, http.server, re, socket, urllib.parse, traceback
@@ -357,6 +358,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_header('Content-Type',mime)
         self.send_header('Content-Length',str(len(data)))
         self.send_header('Cache-Control','no-store')
+        self.send_header('Referrer-Policy','no-referrer')
         self.send_header('X-Content-Type-Options','nosniff')
         self.send_header('Content-Security-Policy',"default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'")
         self.end_headers()
@@ -480,6 +482,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if path=='/folder':return self.reply(select_folder(data.get('name'),data.get('action','open')))
             if path=='/chatgpt':
                 return self.reply(PANEL.send(chatgpt_review(data['clip'],data.get('revisions',{}))))
+            if path in ('/feedback/preview','/feedback/send'):
+                return self.reply(feedback.handle(data,path=='/feedback/send'))
             if path=='/submit':return self.reply(dispatch.submit(data),202)
             if path=='/cancel':return self.reply(dispatch.cancel(data))
             if path=='/note':return self.reply({'id':change(data)})
@@ -547,7 +551,7 @@ class Server(http.server.ThreadingHTTPServer):
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser()
-    parser.add_argument('cmd',nargs='?',default='serve',choices=['serve','pending','all','done','open','add','folder'])
+    parser.add_argument('cmd',nargs='?',default='serve',choices=['serve','pending','all','done','open','add','folder','link'])
     parser.add_argument('arg',nargs='?')
     parser.add_argument('--result',default='')
     parser.add_argument('--project',default='')
@@ -556,17 +560,23 @@ if __name__=='__main__':
     parser.add_argument('--cuts',type=Path,help='JSON array of [startFrame, shotName]')
     parser.add_argument('--source',default='')
     parser.add_argument('--port',type=int,default=17337)
+    parser.add_argument('--player',choices=['frames'])
     args=parser.parse_args()
     if args.cmd=='serve':
         with Server(('127.0.0.1',args.port),Handler) as srv:srv.serve_forever()
+    elif args.cmd=='link':
+        anchor=args.arg or ''
+        if anchor and not re.fullmatch(r'(folder-)?[0-9a-f]{20}',anchor):parser.error('链接需要版本或项目夹 ID')
+        try:print(feedback.link(args.port,anchor,required=True,player=args.player))
+        except ValueError as e:parser.error(str(e))
     elif args.cmd=='folder':
         folder=select_folder(args.arg)
-        print(f"http://127.0.0.1:{args.port}/#folder-{folder['id']}")
+        print(feedback.link(args.port,'folder-'+folder['id'],player=args.player))
     elif args.cmd=='add':
         cuts=read(args.cuts) if args.cuts else None
         if args.cuts and not cuts:parser.error('缺少有效的切点表')
         c=add(args.arg,args.project or read(FOLDERS,{}).get('home',''),args.version,args.title,cuts,kind='工程分镜' if cuts else '自动估计',source=args.source)
-        print(f"http://127.0.0.1:{args.port}/#{c['id']}")
+        print(feedback.link(args.port,c['id'],player=args.player))
     elif args.cmd in ('pending','all'):
         print(json.dumps([{k:v for k,v in n.items() if k!='history'} for n in read(DB,[])
                           if n['status']=='open' or args.cmd=='all' and n['status']!='deleted'],ensure_ascii=False,indent=2))

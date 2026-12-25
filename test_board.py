@@ -269,6 +269,83 @@ def test():
             assert api('/state')['notes']==[note] and not api('/state')['jobs']
             assert api('/chatgpt/receive',dict(client=str(uuid.uuid4())),Origin=review.PANEL_ORIGIN)=={'ready':True}
             rejected('/chatgpt',batch,400)
+            import feedback
+            rejected('/submit',batch,400)
+            rejected('/submit',dict(batch,mode='video'),400)
+            rejected('/feedback/send',batch,400)
+            rejected('/feedback/send',batch,403,Origin=review.PANEL_ORIGIN)
+            a,b=str(uuid.uuid4()),str(uuid.uuid4())
+            def source(thread):
+                with patch.dict(os.environ,CODEX_THREAD_ID=thread):
+                    bound=feedback.link(srv.server_port,cid,required=True,player='frames')
+                    assert thread not in bound and bound.endswith('#'+cid) and 'player=frames' in bound
+                    return urllib.parse.parse_qs(urllib.parse.urlsplit(bound).query)['fromCodex'][0]
+            first,second=source(a),source(b)
+            assert feedback.origin(first)==a and feedback.origin(second)==b
+            with patch.object(feedback.time,'time',return_value=time.time()+feedback.TTL+10):
+                rejected('/feedback/preview',dict(batch,key=first),400)
+            fixture=base/'conversation.py'
+            fixture.write_text("""
+import sys,json
+from pathlib import Path
+expected,mode=sys.argv[1:3]
+assert 'app-server' in sys.argv and 'sandbox_mode="read-only"' in sys.argv
+def emit(obj):print(json.dumps(obj),flush=True)
+for line in sys.stdin.buffer:
+    msg=json.loads(line)
+    method=msg['method']
+    if method=='initialized':continue
+    params=msg['params']
+    if method=='initialize':
+        result={}
+    else:
+        assert params['threadId']==expected
+        if method in ('thread/read','thread/resume'):
+            if method=='thread/resume':
+                assert params['sandbox']=='read-only' and params['approvalPolicy']=='never'
+            result=dict(thread=dict(id='wrong' if mode=='wrong' else expected,name='Test',status=dict(type='idle')))
+        else:
+            assert method=='turn/start'
+            inputs=params['input']
+            assert len(inputs)==2 and inputs[1]['type']=='localImage' and Path(inputs[1]['path']).is_file()
+            prompt=inputs[0]['text']
+            data=json.loads(prompt.splitlines()[1]+' '+ ' '.join(prompt.splitlines()[2:]))
+            row=data['notes'][0]
+            assert row['text']=='降低亮度' and row['point']==[.2,.5] and row['frame']==36
+            assert '导演' not in prompt and 'review.mp4' not in prompt
+            assert 'path' not in row and 'source' not in row and 'still' not in row
+            result=dict(turn=dict(id='abc'))
+    emit(dict(id=msg['id'],result=result))
+    if method=='turn/start':
+        emit(dict(method='turn/completed',params=dict(threadId=expected,turn=dict(id='abc' if mode=='ok' else 'other',status='completed'))))
+        break
+""",encoding='utf-8')
+            def target(thread,mode='ok'):
+                return patch.object(dispatch,'executable',return_value=[sys.executable,str(fixture),thread,mode])
+            one=dict(batch,key=first)
+            two=dict(batch,key=second)
+            with target(a,'wrong'):
+                rejected('/feedback/preview',one,400)
+            with target(a):
+                preview=api('/feedback/preview',one)
+                assert preview['ids']==[noteid] and preview['name'].endswith(a[-6:])
+                rejected('/feedback/send',dict(one,preview=preview),400)
+                rejected('/feedback/send',dict(one,preview=preview,confirmed=True,revisions={}),400)
+                delivery=dict(one,preview=preview,confirmed=True)
+                assert api('/feedback/send',delivery)['count']==1
+                rejected('/feedback/send',delivery,400)
+                assert not api('/feedback/preview',dict(batch,key=source(a)))['ids']
+            with target(b,'incomplete'):
+                rejected('/feedback/send',dict(delivery,key=second),400)
+                other_preview=api('/feedback/preview',two)
+                assert other_preview['ids']==[noteid] and not other_preview['uncertain']
+                rejected('/feedback/send',dict(two,confirmed=True,preview=other_preview),400)
+            with target(b):
+                uncertain=api('/feedback/preview',two)
+                assert uncertain['uncertain']
+                rejected('/feedback/send',dict(two,confirmed=True,preview=uncertain),400)
+            assert api('/state')['notes']==[note] and not api('/state')['jobs']
+            print('PASS exact conversation, read-only feedback, revisions, duplicate and interrupted delivery')
             mock = base/'fixture.py'
             mock.write_text("""
 import sys, json, subprocess
@@ -290,7 +367,7 @@ out.write_text(json.dumps(dict(summary='ok',title='preview',items=[dict(id=sys.a
             def submit_and_wait(mode,previous=None):
                 command=[sys.executable,str(mock),media.FF,str(sample),noteid,mode]
                 with patch.object(dispatch,'executable',return_value=command):
-                    jobid=api('/submit',dict(clip=cid,revisions={noteid:note['updated']},previous=previous))['id']
+                    jobid=api('/submit',dict(clip=cid,revisions={noteid:note['updated']},previous=previous,mode='video',confirmVideo=True))['id']
                 for _ in range(300):
                     state=api('/state')
                     job=state['jobs'][cid]

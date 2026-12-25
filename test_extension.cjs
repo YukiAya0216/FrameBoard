@@ -65,6 +65,8 @@ test('desktop audio range survives import, keeps the start frame, and shares one
   assert.equal(out.pictures[0].image,image)
   assert.match(out.text,/00:00.250 至 00:00.750 · 音频段 F6–F17/)
   assert.match(out.text,/检查对白/)
+  assert.match(out.text,/审片反馈/)
+  assert.doesNotMatch(out.text,/修改方案|导演/)
   assert.doesNotMatch(out.text,/兼容说明/)
   assert.throws(()=>ctx.parseReview({...raw,notes:[{...audio,endFrame:5}]}))
   assert.throws(()=>ctx.parseReview({...raw,notes:[{...audio,endUs:1}]}))

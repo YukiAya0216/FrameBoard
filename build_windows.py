@@ -9,7 +9,7 @@ import urllib.request
 import zipfile
 
 BASE = Path(__file__).resolve().parent
-APP = ['Start.cmd', 'launch.py', 'review.py', 'dispatch.py', 'media.py', 'platform_support.py',
+APP = ['Start.cmd', 'launch.py', 'review.py', 'dispatch.py', 'feedback.py', 'media.py', 'platform_support.py',
        'web/board.js', 'web/workspace.js', 'extension/appearance.js', 'extension/appearance.css', 'web/style.css', 'web/index.html', 'web/logo.svg',
        'README.md', 'NOTICE.md', 'deps.lock']
 OUTPUT = BASE/'dist'

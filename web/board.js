@@ -873,7 +873,7 @@ function renderDispatch(){
  const blocked=dispatching||busy||!n
  btn.disabled=blocked
  btn.innerHTML=busy?'<i class="spinner"></i>'+job.notes.length+' 条处理中':dispatching?'正在提交…':ico('send')+'提交批注'+(job&&n?' · '+n:'')
- btn.title=busy?'点击左边查看处理进度':scope+'。选择 Codex 自动修改或 ChatGPT 网页侧栏。'
+ btn.title=busy?'点击左边查看处理进度':scope+'。反馈给来源对话、转到网页侧栏或选择其他操作。'
  $('viewNew').hidden=!job?.newClip
  $('viewNew').textContent=job?.newVersion?'预览 '+job.newVersion:''
  $('jobOutput').hidden=!job
@@ -1075,10 +1075,54 @@ $('submitReview').onclick=async()=>{
  if(!pending.length)return
  const batch={clip:clip.id,previous:currentJob()?.id||null,revisions:Object.fromEntries(pending.map(n=>[n.id,n.updated]))}
  const summary=esc(clip.project)+' · '+esc(clip.version)+' · '+pending.length+' 条待处理'
+ const key=new URL(location.href).searchParams.get('fromCodex')
  popup('提交批注','<p>'+summary+'</p>'+
-  '<button class="route" id="byCodex"><strong>Codex 自动修改</strong><small>立即提交给本机 Codex，使用已登录账号的额度，后台生成新版。</small></button>'+
-  '<button class="route" id="byChat"><strong>ChatGPT 网页侧栏</strong><small>直接送到本机已连接的帧记侧栏，勾选画面和文字后由你发送。</small></button>')
- $('byCodex').onclick=()=>{modal.close();submitCodexBatch(batch,pending)}
+  '<section id="feedbackBox"><strong>反馈给 Codex</strong><div id="recipient"></div><p id="feedbackDetail"></p><button class="gold" id="sendFeedback" hidden>发送反馈</button></section>'+
+  '<button class="route" id="byChat"><strong>ChatGPT 网页侧栏</strong><small>把批注和帧图放到本机侧栏，由你勾选后发送。</small></button>'+
+  '<details id="editOptions"><summary>其他操作</summary><button class="route" id="byVideo"><strong>Codex 自动修改视频</strong><small>另开剪辑任务，处理本版全部待处理批注并生成新版。</small></button></details>')
+ const recipient=$('recipient'),detail=$('feedbackDetail'),send=$('sendFeedback')
+ $('byVideo').onclick=()=>{
+  if(!confirm('确定要直接修改视频吗？这会另开后台剪辑任务，将本版全部 '+pending.length+' 条待处理批注、画面和必要素材交给本机 Codex，使用账号额度生成新版。'))return
+  modal.close()
+  submitCodexBatch({...batch,mode:'video',confirmVideo:true},pending)
+ }
+ if(!key){
+  recipient.textContent='当前页面没有关联对话'
+  detail.textContent='请在要接收批注的 Codex 对话里说「打开审片板」，从它给出的链接进入。已保存的批注会保留。'
+ }else{
+  recipient.textContent='正在核对来源对话…'
+  taskRequest('/feedback/preview',{...batch,key}).then(preview=>{
+   if(!send.isConnected)return
+   const count=preview.ids.length
+   recipient.textContent='接收对话　'+preview.name
+   if(!count){detail.textContent='本版批注已反馈给这个对话。新增或修改后可再发。';return}
+   detail.textContent=(preview.uncertain?'上次送达未确认，请先查看原对话。':'')+
+    (pending.length>count?'跳过已反馈的 '+(pending.length-count)+' 条。':'')+
+    '只发送批注原文、时间码、点位和帧图。使用本机 Codex 账号额度，不会改片或标为已处理。'
+   send.hidden=false
+   send.textContent='发送 '+count+' 条反馈'
+   send.onclick=async()=>{
+    if(dispatching||!modal.open||!send.isConnected)return
+    if(preview.uncertain&&!confirm('上次可能已经送达。确认原对话中缺少本批反馈，仍要重发吗？'))return
+    dispatching=true;renderDispatch()
+    send.disabled=$('byChat').disabled=$('byVideo').disabled=true
+    send.textContent='正在发送…'
+    detail.textContent='正在等待原对话确认，可以关闭此窗口。'
+    try{
+     const result=await taskRequest('/feedback/send',{...batch,key,preview,confirmed:true,retry:preview.uncertain})
+     detail.textContent='已反馈 '+result.count+' 条。批注仍为待处理，请回到原对话继续。'
+     if(!modal.open||!send.isConnected)say('已反馈给 '+result.name)
+    }catch(e){
+     detail.textContent=e.message
+     if(!modal.open||!send.isConnected)say(e.message,5500)
+    }finally{
+     send.hidden=true
+     dispatching=false
+     if(clip)renderDispatch()
+    }
+   }
+  }).catch(e=>{recipient.textContent='无法关联来源对话';detail.textContent=e.message})
+ }
  $('byChat').onclick=async()=>{
   $('heading').textContent='ChatGPT 网页侧栏'
   $('inside').innerHTML='<p>'+summary+'</p><p id="delivery">正在连接本机侧栏…</p><div class="bar"><button id="goBack">返回</button><button id="saveReview" class="plain" hidden>另存审片单</button><span class="push"></span><button id="retryChat" class="gold" hidden>重试连接</button></div>'
@@ -1117,10 +1161,6 @@ $('submitReview').onclick=async()=>{
  }
 }
 async function submitCodexBatch(batch,pending){
- if(!localStorage.getItem('disclosure')){
-  if(!confirm('将本批批注、对应画面及必要素材交给 Codex 处理，使用你在本机登录的账号和额度。新版保存在本机。是否继续？'))return
-  localStorage.setItem('disclosure','1')
- }
  dispatching=true;renderDispatch()
  try{
   await taskRequest('/submit',batch)
@@ -1404,7 +1444,7 @@ $('projects').onclick=async()=>{
 $('help').onclick=()=>{
  popup('快捷键与听写',[
  ['播放或暂停','空格'],['逐帧移动','←　→'],['首帧 / 末帧','Home　End'],['跳转一秒','⇧ ←　⇧ →'],['写批注并锁定当前帧','C'],['标记画面位置',data.nativeMac?'Option + 点击画面':'Alt + 点击画面'],['保存单条批注',data.nativeMac?'⌘ Return':'Ctrl + Enter'],['放大审片 / 退出','F　Esc'],['静音','M']
- ].map(([s,k])=>'<div class="bar">'+s+'<span class="push"></span><kbd>'+k+'</kbd></div>').join('')+'<p>点进批注框，'+(data.nativeMac?'使用 Mac 听写快捷键。':'按 Win + H 开始 Windows 语音输入。')+'</p><p>帧号从 F0000 开始。点批注时间码可回到原帧。写完后点「提交批注」。选择「ChatGPT 网页侧栏」将本版待处理批注和帧图直达 Chrome 侧栏，在那里勾选图文并手动发送。选择「Codex 自动修改」后，当前版本所有待提交批注将交给 Codex 后台修改，使用已登录账号的额度。批注、相关帧图和必要工程内容会提供给 Codex。可点进度查看详情或停止。新版生成后打开新版，在顶部验收。没有明确改法的条目可补充说明后再提交。</p>')
+ ].map(([s,k])=>'<div class="bar">'+s+'<span class="push"></span><kbd>'+k+'</kbd></div>').join('')+'<p>点进批注框，'+(data.nativeMac?'使用 Mac 听写快捷键。':'按 Win + H 开始 Windows 语音输入。')+'</p><p>帧号从 F0000 开始。点批注时间码可回到原帧。写完后点「提交批注」。选择「ChatGPT 网页侧栏」将本版待处理批注和帧图直达 Chrome 侧栏，在那里勾选图文并手动发送。从 Codex 对话打开时，先核对接收对话，再点发送反馈。批注仍为待处理。要直接改片，在「其他操作」中选择「Codex 自动修改视频」并确认。可点进度查看详情或停止。新版生成后打开新版，在顶部验收。没有明确改法的条目可补充说明后再提交。</p>')
 }
 $('export').onclick=()=>{
  if(!clip||!notes().length)return

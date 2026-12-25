@@ -510,3 +510,10 @@ body.noNotes .stage{grid-template-columns:minmax(0,1fr)}
 .savedNote img{display:block;width:90px;border-radius:6px}
 .savedNote span{min-width:0;white-space:pre-wrap}
 .savedNote small{display:block;color:var(--soft);margin-block:3px}
+
+#feedbackBox{border:1px solid var(--line);border-radius:12px;padding:16px;overflow-wrap:anywhere}
+#feedbackBox strong{font-size:15px}
+#recipient{margin-top:10px;font-weight:500}
+#feedbackBox #feedbackDetail{font-size:13px;line-height:1.6;margin:8px 0 0}
+#feedbackBox button{margin-top:14px;width:100%}
+#editOptions summary{font-size:13px;color:var(--soft);cursor:pointer;padding:7px}

@@ -13,6 +13,7 @@
 !/Start.cmd
 !/launch.py
 !/dispatch.py
+!/feedback.py
 !/media.py
 !/platform_support.py
 !/review.py

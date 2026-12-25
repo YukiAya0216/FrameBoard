@@ -432,7 +432,7 @@ $('save').onclick = async () => {
 
 function packet() {
   const pictures = [], byImage = new Map()
-  const lines = ['请按时间码和图号逐条核对审片意见，给出具体修改方案。缺少原片、声音或上下文时请指出，未实际修改的内容不要标为完成。', '影片  ' + project.title]
+  const lines = ['以下是我的审片反馈，图号与时间码对应。请先确认收到，等待我的后续要求。', '影片  ' + project.title]
   for (const n of chosen()) {
     if (!byImage.has(n.image)) {
       const id = String(pictures.length+1).padStart(2,'0')
