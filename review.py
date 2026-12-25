@@ -2,7 +2,7 @@
 import dispatch, io, zipfile
 import threading, hashlib
 import argparse, datetime, http.server, re, socket, urllib.parse, traceback
-from media import (waveform, motion_sheet, decode_frame, BASE, DB, LIB, DATA, FRAMES, CACHE, INBOX, add, getclip, index, restore_clip,
+from media import (waveform, motion_sheet, decode_frame, BASE, DB, LIB, DATA, FRAMES, CACHE, INBOX, add, getclip, index, restore_clip, digest, file_identity,
                    playable, capture, stamp, read, write, lock, Path, time, json, uuid, os)
 
 FOLDERS=DATA/'项目夹.json'
@@ -48,19 +48,111 @@ def now():return datetime.datetime.now().astimezone().isoformat(timespec='millis
 def state():
     with lock('notes'):
         return snapshot(dispatch.jobs())
-def clear_recent(entries):
-    # Only dismiss removals actually shown in the confirmation. A concurrent
-    # restore, or a later removal of the same ID, must survive a stale dialog.
+def copy_kind(c):
+    if c.get('origin')=='upload' and c.get('copyIdentity'):return 'managed'
+    # Older builds had no provenance marker. A directory name alone is not proof.
+    if ('origin' not in c and not c.get('source') and c['kind']=='自动估计'
+            and Path(c['path']).parent==INBOX):return 'legacy'
+    return 'linked'
+
+def verify_original(value,c):
+    # An optional, read-only comparison for legacy imports. Never use this
+    # user-supplied path as a deletion target or store it in the library.
+    raw=value.strip().strip('"')
+    original=Path(raw)
+    if not original.is_absolute() or raw.startswith(('\\\\','//')) or original.suffix.lower() not in ('.mp4','.mov','.webm','.m4v','.mkv'):
+        raise ValueError('请粘贴本机原片的完整路径')
+    original=original.resolve(strict=True)
+    if INBOX.resolve() in original.parents or DATA.resolve() in original.parents or original.samefile(c['path']):
+        raise ValueError('请选择帧记资料目录外的独立原片')
+    before=file_identity(original)
+    if before[2]!=c['stat'][0] or digest(original)!=c['sha256'] or file_identity(original)!=before:
+        raise ValueError('原片内容与旧副本不一致')
+    return original,before
+
+def checked_files(c,clips,original):
+    path=Path(c['path'])
+    if (not re.fullmatch('[a-f0-9]{20}',c['id']) or path.parent!=INBOX or
+            path.suffix.lower() not in ('.mp4','.mov','.webm','.m4v','.mkv') or c.get('source')):
+        raise ValueError('无法确认副本归属')
+    expected=c.get('copyIdentity')
+    if copy_kind(c)=='legacy':
+        if not original:raise ValueError('旧版副本需要核对原片')
+        expected=file_identity(path)
+    if not expected or expected[2:]!=c['stat']:raise ValueError('文件信息与登记时不一致')
+    targets=[(path,expected,c['sha256'])]
+    if c.get('proxyIdentity'):
+        proxy=CACHE/(c['id']+'.mp4')
+        if str(proxy)!=c.get('proxy'):raise ValueError('转码文件位置发生变化')
+        targets.append((proxy,c['proxyIdentity'],c['proxyDigest']))
+    checked=[]
+    for target,identity,sha in targets:
+        if target.parent.resolve()!=target.parent or target.parent.is_symlink():
+            raise ValueError('存储目录发生变化')
+        if any(Path(x[k])==target for x in clips if x is not c
+               for k in ('path','proxy','source') if x.get(k)):
+            raise ValueError('其他版本仍在使用这个文件')
+        try:actual=file_identity(target)
+        except FileNotFoundError:
+            if target!=path or c.get('purged'):continue
+            raise
+        if actual!=identity or digest(target)!=sha or file_identity(target)!=identity:
+            raise ValueError('文件已被修改或替换')
+        checked.append((target,identity))
+    return checked
+
+def clear_recent(entries,delete_copies=False,originals=None):
+    # A stale dialog cannot clear a later removal, nor can an old client that
+    # only requests dismissal ever delete media.
     if not isinstance(entries,dict) or not entries:raise ValueError('请选择要清除的记录')
+    if originals is None:originals={}
+    if not isinstance(originals,dict) or not all(isinstance(v,str) for v in originals.values()):
+        raise ValueError('原片核对信息无效')
+    result={'cleared':0,'deletedBytes':0,'deletedCopies':0,'failed':[]}
     with lock('library'):
         clips=read(LIB,[])
-        changed=0
         for c in clips:
-            if c.get('removedAt') and not c.get('dismissed') and entries.get(c['id'])==c['removedAt']:
+            uid=c['id']
+            if not c.get('removedAt') or c.get('dismissed') or entries.get(uid)!=c['removedAt']:continue
+            kind=copy_kind(c)
+            proof=originals.get(uid,'').strip()
+            remove=delete_copies and (kind=='managed' or (kind=='legacy' and proof))
+            try:
+                if remove:
+                    original=verify_original(proof,c) if kind=='legacy' else None
+                    targets=checked_files(c,clips,original)
+                    if original and file_identity(original[0])!=original[1]:raise ValueError('原片发生变化')
+                    with lock('notes'):
+                        jobs=read(dispatch.TABLE,{})
+                        if any(j.get('state') in dispatch.ACTIVE and uid in (key,j.get('clip'),j.get('newClip')) for key,j in jobs.items()):
+                            raise ValueError('任务正在使用此版本')
+                        # Persist a tombstone before unlinking. If a write fails,
+                        # the original file remains. Interrupted cleanup can retry.
+                        was_purged=c.get('purged')
+                        if not was_purged:
+                            c['purged']=True
+                            try:write(LIB,clips)
+                            except OSError:
+                                c.pop('purged')
+                                raise
+                        try:
+                            for target,identity in targets:
+                                if file_identity(target)!=identity:raise ValueError('文件发生变化')
+                                target.unlink()
+                                result['deletedBytes']+=identity[2]
+                                if target==Path(c['path']):result['deletedCopies']+=1
+                        except (ValueError,OSError,RuntimeError):
+                            if not was_purged and Path(c['path']).exists():
+                                c.pop('purged')
+                                write(LIB,clips)
+                            raise
                 c['dismissed']=True
-                changed+=1
-        if changed:write(LIB,clips)
-        return {'cleared':changed}
+                result['cleared']+=1
+            except (ValueError,OSError,RuntimeError) as exc:
+                message=str(exc) if isinstance(exc,ValueError) else '文件缺失、被占用或无法核对，请检查后重试'
+                result['failed'].append({'id':uid,'reason':message})
+        if result['cleared'] or result['deletedBytes']:write(LIB,clips)
+    return result
 
 def move_clip(uid,action):
     if action not in ('trash','restore'):raise ValueError('请选择移除或恢复')
@@ -68,6 +160,7 @@ def move_clip(uid,action):
         clips=read(LIB,[])
         c=next((x for x in clips if x['id']==uid),None)
         if not c:raise ValueError('找不到这个版本')
+        if c.get('purged'):raise ValueError('本机副本已清理，无法恢复')
         if action=='trash':
             if c.get('removedAt'):raise ValueError('此版本已移除')
             if read(dispatch.TABLE,{}).get(uid,{}).get('state') in dispatch.ACTIVE:
@@ -83,7 +176,14 @@ def snapshot(jobs):
     clips=read(LIB,[])
     def summary(c):
         row={k:c[k] for k in ('id','project','version','title','fps','width','height','end','count','shotCount','kind','start','added')}
-        if c.get('removedAt'):row['removedAt']=c['removedAt']
+        if c.get('removedAt'):
+            row['removedAt']=c['removedAt']
+            if c.get('purged'):row['purged']=True
+            if not c.get('dismissed'):
+                row['copyKind']=copy_kind(c)
+                if row['copyKind']!='linked':
+                    row['copyBytes']=c['stat'][0]+(c.get('proxyIdentity') or [0,0,0])[2]
+                    row['copyName']=Path(c['path']).name
         if c.get('dismissed'):row['dismissed']=True
         row['version']=c.get('recovery',c['version'])
         return row
@@ -100,6 +200,7 @@ def change(d):
             if not 0<len(body)<=6000: raise ValueError('请填写 1 到 6000 字的批注')
         if cmd=='new':
             c=getclip(d['clip'])
+            if c.get('purged'):raise ValueError('本机副本已清理，草稿仍在原处')
             i=d['frame']
             if type(i)!=int or i<0 or i>=c['count']:raise ValueError('帧号超出范围')
             meta=index(c)
@@ -347,7 +448,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 project=(urllib.parse.unquote(self.headers['X-Project']).strip() if 'X-Project' in self.headers
                          else read(FOLDERS,{}).get('home',''))
                 dest=INBOX/name
-                if dest.exists():dest=INBOX/(dest.stem+'-'+uuid.uuid4().hex[:6]+dest.suffix)
+                # Never reuse a path from history, including a previously purged import.
+                reserved={Path(c['path']) for c in read(LIB,[])}
+                if dest.exists() or dest in reserved:dest=INBOX/(dest.stem+'-'+uuid.uuid4().hex[:12]+dest.suffix)
                 tmp=INBOX/(uuid.uuid4().hex+'.part')
                 try:
                     with tmp.open('xb') as out:
@@ -356,13 +459,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
                             if not block:raise ValueError('文件传输中断')
                             out.write(block)
                             length-=len(block)
+                    upload=file_identity(tmp)
                     if os.name=='nt':os.rename(tmp,dest)
                     else:os.link(tmp,dest)
                 finally:tmp.unlink(missing_ok=True)
                 try:
-                    c=add(dest,project or Path(name).stem,title=Path(name).stem)
+                    c=add(dest,project or Path(name).stem,title=Path(name).stem,upload=upload)
                 except Exception:
-                    dest.unlink(missing_ok=True)
+                    if dest.exists() and file_identity(dest)==upload:dest.unlink()
                     raise
                 return self.reply({'id':c['id']})
             if not 0<length<=80000:return self.reply({},413)
@@ -371,7 +475,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 import reminders
                 return self.reply(reminders.configure(data.get('action')))
             if path=='/decision':return self.reply(dispatch.decide(data))
-            if path=='/clip/clear':return self.reply(clear_recent(data.get('entries')))
+            if path=='/clip/clear':return self.reply(clear_recent(data.get('entries'),data.get('deleteCopies') is True,data.get('originals',{})))
             if path=='/clip':return self.reply(move_clip(data.get('id'),data.get('action')))
             if path=='/folder':return self.reply(select_folder(data.get('name'),data.get('action','open')))
             if path=='/chatgpt':

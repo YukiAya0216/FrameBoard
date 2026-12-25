@@ -745,7 +745,7 @@ function makeTimeline(){
 function makeCards(reveal=false){
  const list=group(clip.project)
  $('versions').textContent=list.length
- $('restoreCurrent').hidden=!clip.removedAt
+ $('restoreCurrent').hidden=!clip.removedAt||clip.purged
  $('restoreCurrent').onclick=()=>moveClip(clip,'restore')
  $('version').textContent=clip.version+(clip.removedAt?' · 已移除':'')
  $('ver').title=clip.version+' · '+clip.title+' · 选择剪辑版本'
@@ -771,6 +771,18 @@ async function switchClip(id){
  closeDrawer()
  const next=findClip(id)
  if(!next)return
+ if(next.purged){
+  if(!clip){
+   emptyFolder(next.project)
+   if(group(next.project).length){
+    $('emptyHelp').textContent='此链接的视频副本已清理。'
+    $('firstVideo').textContent='查看其他版本'
+    $('firstVideo').onclick=()=>openFolder(next.project)
+   }
+  }
+  showSavedNotes(next)
+  return
+ }
  stopListening()
  cancelRecovery();v.onerror=v.onloadeddata=v.oncanplay=null
  loading=true;buffering=false;v.pause();playUI()
@@ -1236,13 +1248,20 @@ function sync(){
   const changed=JSON.stringify(d)!==JSON.stringify(data)
   if(!changed)return
   const visual=JSON.stringify(d.notes)!==JSON.stringify(data.notes)||JSON.stringify(d.clips)!==JSON.stringify(data.clips)||
+     JSON.stringify(d.removedClips)!==JSON.stringify(data.removedClips)||
      active(currentJob())!==active(d.jobs?.[clip?.id])
   data=d
   renderFolders()
   observeJobs()
   if(clip&&visual){
    const scroll=$('list').scrollTop
-   clip=findClip(clip.id)||clip
+   const updated=findClip(clip.id)
+   if(updated?.purged&&!clip.purged&&!changing&&!hasDraft()&&!submitting&&!modal.open&&!loading){
+    await openFolder(folder,true)
+    say('另一窗口已清理此版本的本机副本')
+    return
+   }
+   clip=updated||clip
    makeCards();render()
    if(tab==='notes')$('list').scrollTop=scroll
   }else if(clip)renderDispatch()

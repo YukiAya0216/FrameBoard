@@ -587,7 +587,7 @@ $('browse').onclick=async()=>{
     await library()
   }
   async function moveVideos(items,action) {
-    if (action==='dismiss' && !confirm('清除 '+items.length+' 条视频记录？此处将无法恢复。原片和批注保留，重新选择原视频可找回批注。')) return
+    if (action==='dismiss' && !confirm('清除 '+items.length+' 条视频记录？侧栏不保存整段视频副本。原片和桌面片库不受影响。重新选择原视频可找回批注。')) return
     try {
       await store(action,null,items)
       rows=await store('list')

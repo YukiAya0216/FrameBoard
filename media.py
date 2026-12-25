@@ -44,7 +44,17 @@ def digest(p):
     with p.open('rb') as f:
         for b in iter(lambda:f.read(1048576),b''):h.update(b)
     return h.hexdigest()
+def file_identity(path):
+    # Never follow a symbolic link, junction, or multi-link file during cleanup.
+    import stat
+    f=path.lstat()
+    if (not stat.S_ISREG(f.st_mode) or f.st_nlink!=1 or
+            getattr(f,'st_file_attributes',0)&0x400 or path.resolve()!=path):
+        raise ValueError('文件位置或链接已改变')
+    return [f.st_dev,f.st_ino,f.st_size,f.st_mtime_ns]
+
 def playable(c):
+    if c.get('purged'):raise ValueError('此版本的本机副本已清理，原片可重新导入')
     p=Path(c['path'])
     try:
         actual=signature(p)
@@ -110,6 +120,7 @@ def scan(p,shots,cover,key):
         return dict(width=w,height=h,fps=round(rate,3),count=len(times),end=end,shotCount=len(shots))
 
 def restore_clip(lib,c):
+    if c.get('purged'):raise ValueError('副本已清理，请重新导入原片')
     # Preserve the original version and all note references. Resolve a reused
     # number with a display label only, never by relabelling the replacement.
     c.pop('removedAt',None)
@@ -126,7 +137,7 @@ def restore_clip(lib,c):
             n+=1
         c['recovery']=candidate
 
-def add(path,project='',version='',title='',shots=None,cover=None,kind='自动估计',source='',start=0):
+def add(path,project='',version='',title='',shots=None,cover=None,kind='自动估计',source='',start=0,upload=None):
     p=Path(path).resolve()
     if not p.is_file() or p.suffix.lower() not in ('.mp4','.m4v','.mov','.webm','.mkv'):
         raise ValueError('请选择 MP4、MOV、M4V、WebM 或 MKV 视频')
@@ -134,8 +145,10 @@ def add(path,project='',version='',title='',shots=None,cover=None,kind='自动�
         lib=read(LIB,[])
         project=project.strip() or p.parent.name
         sig=signature(p)
+        if upload and (file_identity(p)!=upload or any(c['path']==str(p) for c in lib)):
+            raise ValueError('导入目标已变化，请重试')
         for c in lib:
-            if c['project']==project and c['path']==str(p) and c['stat']==sig:
+            if not c.get('purged') and c['project']==project and c['path']==str(p) and c['stat']==sig:
                 if c.get('removedAt'):
                     restore_clip(lib,c)
                     write(LIB,lib)
@@ -143,17 +156,20 @@ def add(path,project='',version='',title='',shots=None,cover=None,kind='自动�
         sha=digest(p)
         # Keep legacy IDs. The same original can be reviewed independently in two folders.
         for c in lib:
-            if c['project']==project and c['path']==str(p) and c['sha256']==sha:
+            if not c.get('purged') and c['project']==project and c['path']==str(p) and c['sha256']==sha:
                 if c.get('removedAt'):restore_clip(lib,c)
                 c['stat']=sig
                 write(LIB,lib)
                 return c
         uid=hashlib.sha256(json.dumps([str(p),sha,project]).encode()).hexdigest()[:20]
+        if any(c['id']==uid for c in lib):uid=uuid.uuid4().hex[:20]
         versions=[int(c['version'][1:]) for c in lib if not c.get('removedAt') and c['project']==project and c['version'].startswith('V') and c['version'][1:].isdigit()]
         version=version.strip() or 'V'+str(1+max(versions,default=0))
         title=title.strip() or p.stem
         c=dict(id=uid,project=project,version=version,title=title,path=str(p),stat=sig,sha256=sha,
                source=source,kind=kind,start=start,added=time.time())
+        c['origin']='upload' if upload else 'linked'
+        if upload:c['copyIdentity']=upload
         with av.open(str(p)) as m:
             s=m.streams.video[0]
             native=(p.suffix.lower() in ('.mp4','.m4v','.mov') and s.codec_context.name=='h264'
@@ -166,6 +182,9 @@ def add(path,project='',version='',title='',shots=None,cover=None,kind='自动�
                 '-preset','veryfast','-pix_fmt','yuv420p','-fps_mode','passthrough','-c:a','aac',
                 '-b:a','256k','-movflags','+faststart',str(proxy)],check=True)
             c['proxy']=str(proxy)
+            if upload:
+                c['proxyIdentity']=file_identity(proxy)
+                c['proxyDigest']=digest(proxy)
         c.update(scan(playable(c),shots,cover,uid))
         if not native:
             with av.open(str(p)) as original:
@@ -174,6 +193,7 @@ def add(path,project='',version='',title='',shots=None,cover=None,kind='自动�
                     raise ValueError('预览和原片帧数不一致，未入库。请提供原帧率的 H.264 MP4')
         if start>=c['count']:c['start']=0
         playable(c)
+        if upload and file_identity(p)!=upload:raise ValueError('导入期间文件发生变化')
         lib.append(c)
         write(LIB,lib)
         print('已索引',p.name,c['count'],c['shotCount'],flush=True)
@@ -188,8 +208,10 @@ def getclip(uid):
     if not c:raise ValueError('找不到这个版本')
     return c
 def capture(c,i):
-    playable(c)
     dest=FRAMES/(c['id']+f'-F{i:06d}.jpg')
+    if dest.is_symlink():raise ValueError('帧图路径异常')
+    if c.get('purged') and dest.is_file():return dest
+    playable(c)
     if dest.exists():return dest
     im=decode_frame(c,i)
     tmp=dest.with_suffix('.'+uuid.uuid4().hex+'.tmp')

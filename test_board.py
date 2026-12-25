@@ -319,6 +319,87 @@ out.write_text(json.dumps(dict(summary='ok',title='preview',items=[dict(id=sys.a
             api('/decision',dict(id=jobid,clip=job['newClip'],decision='accepted'))
             assert api('/state')['jobs'][cid]['decision']=='accepted'
             assert media.digest(sample)==clip['sha256']
+            # A purge acts only on confirmed copies, never on a linked source,
+            # a stale removal, a substituted file or another project's dependency.
+            def upload_copy(file=sample):
+                header={'X-Filename':urllib.parse.quote(file.name),'X-Project':'cleanup'}
+                key=api('/upload',file.read_bytes(),**header)['id']
+                return media.getclip(key)
+            def trash(c):
+                api('/clip',dict(id=c['id'],action='trash'))
+                return {c['id']:media.getclip(c['id'])['removedAt']}
+            def purge(entries,proof=None):
+                return api('/clip/clear',dict(entries=entries,deleteCopies=True,originals=proof or {}))
+            external=media.add(sample,'linked')
+            item=upload_copy()
+            target=Path(item['path'])
+            assert item['origin']=='upload' and target.parent==media.INBOX and not target.samefile(sample)
+            historical=api('/note',dict(action='new',clip=item['id'],frame=6,text='history'))['id']
+            notes_before=media.DB.read_bytes()
+            old_removal=trash(item)
+            api('/clip',dict(action='restore',id=item['id']))
+            assert not purge(old_removal)['cleared'] and target.exists()
+            entries=trash(item)
+            assert not purge(old_removal)['cleared'] and target.exists()
+            with patch.object(Path,'unlink',side_effect=PermissionError()):
+                assert purge(entries)['failed'] and target.exists()
+            assert not media.getclip(item['id']).get('dismissed')
+            with patch.object(dispatch,'ACTIVE',('done',)):
+                with patch.object(review,'read',side_effect=lambda p,*a: {item['id']:{'state':'done'}} if p==dispatch.TABLE else media.read(p,*a)):
+                    assert review.clear_recent(entries,True)['failed'] and target.exists()
+            result=purge({**entries,**trash(external)})
+            assert result==dict(cleared=2,deletedBytes=sample.stat().st_size,deletedCopies=1,failed=[])
+            assert not target.exists() and media.digest(sample)==clip['sha256']
+            assert media.DB.read_bytes()==notes_before and request('/still/'+historical).startswith(b'\xff\xd8')
+            with zipfile.ZipFile(io.BytesIO(request('/export/'+item['id']+'.zip?frames=1'))) as z:
+                assert 'frames/F000006.jpg' in z.namelist()
+            rejected('/clip',dict(action='restore',id=item['id']),400)
+            again=upload_copy()
+            assert again['id']!=item['id'] and again['version']=='V1' and again['path']!=str(target)
+            assert not purge(entries)['cleared'] and Path(again['path']).exists()
+            shared=media.add(again['path'],'other project')
+            assert purge(trash(again))['failed'] and Path(shared['path']).exists()
+            linked_inside=media.INBOX/'source.mp4'
+            linked_inside.write_bytes(sample.read_bytes())
+            linked=media.add(linked_inside,'linked inside')
+            assert purge(trash(linked),{linked['id']:str(sample)})['deletedBytes']==0 and linked_inside.exists()
+            legacy=upload_copy()
+            lib=media.read(media.LIB)
+            row=next(x for x in lib if x['id']==legacy['id'])
+            del row['origin'],row['copyIdentity']
+            media.write(media.LIB,lib)
+            legacy_entries=trash(legacy)
+            assert purge(legacy_entries,{legacy['id']:legacy['path']})['failed']
+            wrong=base/'wrong.mp4'
+            wrong.write_bytes(b'not the original')
+            assert purge(legacy_entries,{legacy['id']:str(wrong)})['failed']
+            assert Path(legacy['path']).exists() and wrong.read_bytes()==b'not the original'
+            assert purge(legacy_entries,{legacy['id']:str(sample)})['deletedCopies']==1
+            assert not Path(legacy['path']).exists() and media.digest(sample)==clip['sha256']
+            replaced=upload_copy()
+            removed=trash(replaced)
+            replaced_path=Path(replaced['path'])
+            with replaced_path.open('r+b') as f:f.write(b'changed')
+            st=replaced_path.stat()
+            os.utime(replaced_path,ns=(st.st_atime_ns,replaced['stat'][1]))
+            assert purge(removed)['failed'] and replaced_path.exists()
+            hard=upload_copy()
+            os.link(hard['path'],base/'alias.mp4')
+            assert purge(trash(hard))['failed'] and Path(hard['path']).exists()
+            if os.name!='nt':
+                link=upload_copy()
+                Path(link['path']).unlink()
+                Path(link['path']).symlink_to(sample)
+                assert purge(trash(link))['failed'] and Path(link['path']).is_symlink()
+            non_native=base/'proxy.mkv'
+            subprocess.run([media.FF,'-v','error','-i',str(sample),'-c','copy',str(non_native)],check=True)
+            proxy_clip=upload_copy(non_native)
+            proxy=Path(proxy_clip['proxy'])
+            proxy_size=proxy.stat().st_size
+            result=purge(trash(proxy_clip))
+            assert result['deletedBytes']==proxy_size+non_native.stat().st_size and not proxy.exists()
+            assert not Path(proxy_clip['path']).exists() and non_native.exists() and media.digest(sample)==clip['sha256']
+            print('PASS: protected originals, shared files, stale, locked, modified, legacy, proxy, notes and reimport')
             srv.shutdown()
             for _ in range(50):
                 if not alive(media.read(dispatch.TABLE)[cid]['pid']):

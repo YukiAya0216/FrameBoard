@@ -496,3 +496,17 @@ body.noNotes .stage{grid-template-columns:minmax(0,1fr)}
 .recentClip small{display:block;color:var(--soft);margin-top:2px}
 #modal #inside :is(#clearClips,.dismiss):hover{color:var(--warn)}
 #modal #inside .recover{color:var(--accent)}
+
+#inside label.copyOption{display:flex;align-items:center;gap:8px;color:var(--text);font-size:14px;font-weight:500;margin:14px 0 0}
+#inside .copyOption #deleteCopies{width:16px;height:16px;cursor:pointer;accent-color:var(--accent);margin:0}
+#modal #confirmClear.destructive{background:#ba2c25;color:white}
+#modal #confirmClear.destructive:hover{background:#a0221d}
+#cleanStatus{font-size:13px;color:var(--warn)}
+#verifyOld:not(:empty){max-height:34vh;overflow:auto;background:var(--surface);border-radius:10px;padding:12px;font-size:13px}
+#verifyOld p{margin:6px 0}
+#inside #verifyOld label{display:block;margin:10px 0 0}
+#savedNotes{max-height:52vh;overflow:auto}
+.savedNote{display:flex;align-items:center;gap:12px;padding:10px 0;border-top:1px solid var(--line);font-size:13px}
+.savedNote img{display:block;width:90px;border-radius:6px}
+.savedNote span{min-width:0;white-space:pre-wrap}
+.savedNote small{display:block;color:var(--soft);margin-block:3px}

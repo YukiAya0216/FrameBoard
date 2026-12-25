@@ -151,20 +151,89 @@ async function moveClip(c,action,reopen=false){
  finally{changing=false}
 }
 const recentClips=()=>(data.removedClips||[]).filter(c=>!c.dismissed).sort((a,b)=>b.removedAt-a.removedAt)
+function fileSize(bytes){
+ const unit=bytes>=1073741824?3:bytes>=1048576?2:bytes>=1024?1:0
+ return (bytes/1024**unit).toFixed(unit?1:0)+' '+['B','KB','MB','GB'][unit]
+}
+function showSavedNotes(c){
+ const saved=data.notes.filter(n=>n.clip===c.id).sort((a,b)=>a.frame-b.frame)
+ popup('本机副本已清理','<strong>'+esc(c.project+' · '+c.version+' · '+c.title)+'</strong><p>如需播放，请重新导入原片。已保留 '+saved.length+' 条历史批注。</p><div id="savedNotes"></div>')
+ for(const n of saved){
+  const row=document.createElement('div')
+  row.className='savedNote'
+  row.innerHTML='<a target="_blank" rel="noopener" href="/still/'+esc(n.id)+'"><img loading="lazy" alt="查看帧图" src="/still/'+esc(n.id)+'"></a><span><small>'+esc(n.timecode+(n.endTimecode?' – '+n.endTimecode:''))+'</small>'+esc(n.text)+(n.result?'<small>'+esc(n.result)+'</small>':'')+'</span>'
+  $('savedNotes').append(row)
+ }
+}
 function confirmClear(rows,all){
+ if(!canSwitch()){modal.close();return}
  const title=all?'清空 '+rows.length+' 条视频记录？':'清除这条视频记录？'
- popup(title,'<p>'+(all?'':esc(rows[0].title)+'<br>')+'清除后无法从「最近删除」恢复。原片、批注和项目夹会保留，旧链接仍可打开。</p><div class="bar"><span class="push"></span><button id="keepRecent">取消</button><button id="confirmClear" class="gold">'+(all?'清空视频记录':'清除记录')+'</button></div>')
- $('keepRecent').onclick=showTrash
- $('confirmClear').onclick=async()=>{
-  $('confirmClear').disabled=true
-  modal.close()
+ const copies=rows.filter(c=>['managed','legacy'].includes(c.copyKind))
+ const legacy=copies.filter(c=>c.copyKind==='legacy')
+ const amount=copies.reduce((n,c)=>n+c.copyBytes,0)
+ const options=copies.length?'<label class="copyOption"><input type="checkbox" id="deleteCopies" checked>同时删除本机副本 · 约 '+fileSize(amount)+'</label><div id="copyDetail"><p>将永久删除 '+copies.length+' 份导入副本及已核实的转码副本。旧链接仍可查看批注和帧图，播放需重新导入。</p><div id="verifyOld"></div></div>':''
+ const linked=rows.length-copies.length
+ popup(title,(all?'':'<strong>'+esc(rows[0].title)+'</strong>')+options+
+  '<p>'+(linked?linked+' 条原位登记的视频只清记录。':'')+'原片、批注和项目夹保留。清除后无法从「最近删除」恢复。</p><div id="cleanStatus" role="status"></div><div class="bar"><span class="push"></span><button id="keepRecent">取消</button><button id="confirmClear" class="gold">只清记录</button></div>')
+ const check=$('deleteCopies'),confirm=$('confirmClear'),cancel=$('keepRecent')
+ if(legacy.length){
+  $('verifyOld').innerHTML='<strong>核对旧版副本</strong><p>旧版未标记来源，请粘贴原片的完整路径。仅在本机比对文件内容，不会改动原片。取消上方勾选可只清记录。</p>'
+  for(const c of legacy){
+   const label=document.createElement('label')
+   label.innerHTML=esc('待审视频 / '+c.copyName)+'<input type="text" autocomplete="off" spellcheck="false" placeholder="粘贴原片完整路径">'
+   $('verifyOld').append(label)
+  }
+ }
+ if(check){
+  check.onchange=()=>{
+   $('copyDetail').hidden=!check.checked
+   confirm.textContent=check.checked?'清除并删除副本':'只清记录'
+   confirm.classList.toggle('destructive',check.checked)
+  }
+  check.onchange()
+ }
+ cancel.onclick=showTrash
+ confirm.onclick=async()=>{
+  const originals={},remove=!!check?.checked
+  if(remove){
+   const inputs=$('verifyOld').querySelectorAll('input')
+   for(const [i,c] of legacy.entries()){
+    if(!inputs[i].value.trim()){
+     $('cleanStatus').textContent='请填写原片路径，或取消勾选以保留副本。'
+     inputs[i].focus()
+     return
+    }
+    originals[c.id]=inputs[i].value.trim()
+   }
+  }
+  const entries=Object.fromEntries(rows.map(c=>[c.id,c.removedAt]))
+  changing=true
+  confirm.disabled=cancel.disabled=$('close').disabled=true
+  if(check)check.disabled=true
+  modal.oncancel=e=>e.preventDefault()
+  $('cleanStatus').textContent=remove?'正在核对文件并清理…':'正在清除记录…'
+  let result
   try{
-   const entries=Object.fromEntries(rows.map(c=>[c.id,c.removedAt]))
-   const result=await taskRequest('/clip/clear',{entries})
+   result=await taskRequest('/clip/clear',{entries,deleteCopies:remove,originals})
    await sync()
-   if(!modal.open&&(recentClips().length||data.trash?.length))showTrash()
-   else say('已清除 '+result.cleared+' 条视频记录')
-  }catch(e){say(e.message)}
+  }catch(e){$('cleanStatus').textContent=e.message;return}
+  finally{
+   changing=false
+   confirm.disabled=cancel.disabled=$('close').disabled=false
+   if(check)check.disabled=false
+   modal.oncancel=null
+  }
+  modal.close()
+  if(clip&&findClip(clip.id)?.purged&&!hasDraft())await openFolder(folder,true)
+  const remaining=recentClips().length||data.trash?.length
+  const summary='已清除 '+result.cleared+' 条记录'+(result.deletedBytes?' · 已删除副本 '+fileSize(result.deletedBytes):'')
+  if(result.failed?.length){
+   popup('部分文件未清理','<p>'+summary+'</p>'+result.failed.map(f=>'<p>'+esc(findClip(f.id)?.title||'视频')+' · '+esc(f.reason)+'</p>').join('')+'<p>未完成的记录仍在「最近删除」。</p><div class="bar"><span class="push"></span><button id="backRecent">返回最近删除</button></div>')
+   $('backRecent').onclick=showTrash
+  }else if(remaining){
+   showTrash()
+   $('restoreList').insertAdjacentHTML('afterbegin','<p role="status">'+summary+'</p>')
+  }else say(summary,5500)
  }
 }
 function showTrash(){
@@ -177,6 +246,9 @@ function showTrash(){
    const row=document.createElement('div')
    row.className='recentClip'
    row.innerHTML='<img alt="" loading="lazy" src="/cover/'+c.id+'"><span class="truncate">'+esc(c.version+' · '+c.title)+'<small class="truncate">'+esc(c.project)+'</small></span><button class="plain recover">恢复</button><button class="plain dismiss">清除</button>'
+   const info=c.copyKind==='managed'?fileSize(c.copyBytes)+' 副本':c.copyKind==='legacy'?'旧版副本待核对':'原位登记'
+   row.querySelector('small').textContent=info+' · '+c.project
+   row.querySelector('.recover').hidden=!!c.purged
    row.querySelector('.recover').onclick=()=>moveClip(c,'restore')
    row.querySelector('.dismiss').onclick=()=>confirmClear([c],false)
    list.append(row)
